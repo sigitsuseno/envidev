@@ -1,0 +1,28 @@
+worker_processes  1;
+events {
+    worker_connections  1024;
+}
+http {
+    include       mime.types;
+    default_type  application/octet-stream;
+    sendfile      on;
+    keepalive_timeout  65;
+
+    server {
+        listen       {{.Port}};
+        server_name  localhost;
+        location / {
+            root   {{.Root}};
+            index  index.html index.htm;
+        }
+    }
+
+{{range .VHosts}}    server {
+        listen       {{if .Port}}{{.Port}}{{else}}80{{end}};
+        server_name  {{.ServerName}};
+        root         {{.Root}};
+        location / {
+            try_files $uri $uri/ =404;
+        }
+    }
+{{end}}}
