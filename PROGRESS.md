@@ -28,7 +28,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 
 ### Phase 2 — Runtimes
 - [x] Task 8: Node.js runtime manager
-- [ ] Task 9: PHP runtime manager
+- [x] Task 9: PHP runtime manager
 - [ ] Task 10: Go runtime manager
 
 ### Phase 3 — Cloudflare Tunnel (isolated)
@@ -47,7 +47,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [ ] Task 19: Build script
 
 ## Session log
-- 2026-10-27: Task 8 done — Node.js runtime manager (version, run, detect). Tests pass. Next Task 9.
+- 2026-10-27: Task 9 done — PHP runtime manager (version, run, detect, fastcgi launch). Tests pass. Next Task 10.
 
 ## Notes / blockers
 - (fill as needed)

@@ -1,0 +1,117 @@
+package runtimes
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"envidev/internal/process"
+)
+
+// PHPRuntime describes a detected PHP installation.
+type PHPRuntime struct {
+	Path    string
+	Version string
+}
+
+// PHPManager manages a selected PHP runtime.
+type PHPManager struct {
+	Binary  string
+	CGIBin  string
+	launcher *process.Launcher
+}
+
+// NewPHP creates a manager for the given php binary (or "php" if empty).
+func NewPHP(binary string) *PHPManager {
+	if binary == "" {
+		binary = "php"
+	}
+	return &PHPManager{Binary: binary, CGIBin: "php-cgi", launcher: process.NewLauncher(os.TempDir())}
+}
+
+// Version returns the php version string.
+func (m *PHPManager) Version() (string, error) {
+	out, err := exec.Command(m.Binary, "--version").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("php version: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	// first line only
+	line := strings.TrimSpace(string(out))
+	if idx := strings.IndexByte(line, '\n'); idx >= 0 {
+		line = line[:idx]
+	}
+	return line, nil
+}
+
+// Run executes a PHP script and returns combined output.
+func (m *PHPManager) Run(scriptPath string, args ...string) (string, error) {
+	cmdArgs := append([]string{scriptPath}, args...)
+	cmd := exec.Command(m.Binary, cmdArgs...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("php run: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// StartFastCGI launches php-cgi listening on 127.0.0.1:port.
+func (m *PHPManager) StartFastCGI(name string, port int) error {
+	if m.CGIBin == "" {
+		return fmt.Errorf("php-cgi binary not configured")
+	}
+	if _, err := m.launcher.Start(process.LaunchSpec{
+		Name: name,
+		Exe:  m.CGIBin,
+		Args: []string{"-b", fmt.Sprintf("127.0.0.1:%d", port)},
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// StopFastCGI stops a previously launched php-cgi.
+func (m *PHPManager) StopFastCGI(name string) error {
+	return m.launcher.Stop(name)
+}
+
+// DetectPHP searches the given directories (and PATH) for php binaries.
+func DetectPHP(binDirs []string) []PHPRuntime {
+	seen := map[string]bool{}
+	var out []PHPRuntime
+	check := func(path string) {
+		if path == "" || seen[path] {
+			return
+		}
+		seen[path] = true
+		cmd := exec.Command(path, "--version")
+		o, err := cmd.CombinedOutput()
+		if err != nil {
+			return
+		}
+		line := strings.TrimSpace(string(o))
+		if idx := strings.IndexByte(line, '\n'); idx >= 0 {
+			line = line[:idx]
+		}
+		out = append(out, PHPRuntime{Path: path, Version: line})
+	}
+
+	nodeName := "php"
+	if runtime.GOOS == "windows" {
+		nodeName = "php.exe"
+	}
+	for _, dir := range binDirs {
+		check(filepath.Join(dir, nodeName))
+	}
+	if p, err := exec.LookPath("php"); err == nil {
+		check(p)
+	}
+	if runtime.GOOS == "windows" {
+		if p, err := exec.LookPath("php.exe"); err == nil {
+			check(p)
+		}
+	}
+	return out
+}
