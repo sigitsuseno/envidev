@@ -100,6 +100,12 @@ func (d *DB) CreateTunnel(t Tunnel) error {
 	return err
 }
 
+// DeleteTunnel removes a tunnel row by name.
+func (d *DB) DeleteTunnel(name string) error {
+	_, err := d.db.Exec(`DELETE FROM tunnels WHERE name = ?`, name)
+	return err
+}
+
 // ListTunnels returns all tunnels ordered by id.
 func (d *DB) ListTunnels() ([]Tunnel, error) {
 	rows, err := d.db.Query(`SELECT id, name, hostname, service, port, status, config_path, creds_path FROM tunnels ORDER BY id`)

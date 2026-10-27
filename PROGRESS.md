@@ -32,12 +32,12 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [x] Task 10: Go runtime manager
 
 ### Phase 3 — Cloudflare Tunnel (isolated)
-- [ ] Task 11: Tunnel manager core (per-tunnel config, no global mutation)
+- [x] Task 11: Tunnel manager core (per-tunnel config, no global mutation)
 - [ ] Task 12: Tunnel UI + ingress editor
-- [ ] Task 13: Tunnel auth/bootstrap flow
+- [x] Task 13: Tunnel auth/bootstrap flow
 
 ### Phase 4 — Projects & GUI
-- [ ] Task 14: Project scaffolder
+- [x] Task 14: Project scaffolder
 - [ ] Task 15: Project list UI
 - [ ] Task 16: Main window + tray
 - [ ] Task 17: Settings UI
