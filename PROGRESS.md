@@ -23,7 +23,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 ### Phase 1 — Process & Services
 - [x] Task 4: PID/process launch helpers (Windows + Unix)
 - [x] Task 5: nginx service
-- [ ] Task 6: PostgreSQL service
+- [x] Task 6: PostgreSQL service
 - [ ] Task 7: Redis service
 
 ### Phase 2 — Runtimes
@@ -47,7 +47,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [ ] Task 19: Build script
 
 ## Session log
-- 2026-10-27: Task 5 done — nginx service (config gen from template, start/stop/status/health). Tests pass. Next Task 6.
+- 2026-10-27: Task 6 done — PostgreSQL service (initdb, pg_ctl start/stop, health). Tests pass. Next Task 7.
 
 ## Notes / blockers
 - (fill as needed)
