@@ -21,7 +21,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [x] Task 3: SQLite state store (`internal/state`)
 
 ### Phase 1 — Process & Services
-- [ ] Task 4: PID/process launch helpers (Windows + Unix)
+- [x] Task 4: PID/process launch helpers (Windows + Unix)
 - [ ] Task 5: nginx service
 - [ ] Task 6: PostgreSQL service
 - [ ] Task 7: Redis service
@@ -47,7 +47,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [ ] Task 19: Build script
 
 ## Session log
-- 2026-10-27: Task 3 done — SQLite state store (projects, tunnels) with modernc.org/sqlite. Tests pass. Next Task 4.
+- 2026-10-27: Task 4 done — process launcher (detached, PID files, stop, health TCP/HTTP), Windows/Unix build tags. Tests pass. Next Task 5.
 
 ## Notes / blockers
 - (fill as needed)
