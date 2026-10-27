@@ -1,0 +1,102 @@
+package runtimes
+
+import (
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// GoRuntime describes a detected Go installation.
+type GoRuntime struct {
+	Path    string
+	Version string
+}
+
+// GoManager manages a selected Go toolchain.
+type GoManager struct {
+	Binary string
+}
+
+// NewGo creates a manager for the given go binary (or "go" if empty).
+func NewGo(binary string) *GoManager {
+	if binary == "" {
+		binary = "go"
+	}
+	return &GoManager{Binary: binary}
+}
+
+// Version returns the go version string.
+func (m *GoManager) Version() (string, error) {
+	out, err := exec.Command(m.Binary, "version").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("go version: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// Run executes `go run` on the given path/package and returns combined output.
+func (m *GoManager) Run(target string, args ...string) (string, error) {
+	return m.RunInDir("", target, args...)
+}
+
+// RunInDir executes `go run` with the given working directory.
+func (m *GoManager) RunInDir(dir, target string, args ...string) (string, error) {
+	cmdArgs := append([]string{"run", target}, args...)
+	cmd := exec.Command(m.Binary, cmdArgs...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("go run: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// ModInit runs `go mod init` in dir if no go.mod exists.
+func (m *GoManager) ModInit(dir, module string) error {
+	cmd := exec.Command(m.Binary, "mod", "init", module)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("go mod init: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// DetectGo searches the given directories (and PATH) for go binaries.
+func DetectGo(binDirs []string) []GoRuntime {
+	seen := map[string]bool{}
+	var out []GoRuntime
+	check := func(path string) {
+		if path == "" || seen[path] {
+			return
+		}
+		seen[path] = true
+		cmd := exec.Command(path, "version")
+		o, err := cmd.CombinedOutput()
+		if err != nil {
+			return
+		}
+		out = append(out, GoRuntime{Path: path, Version: strings.TrimSpace(string(o))})
+	}
+
+	binName := "go"
+	if runtime.GOOS == "windows" {
+		binName = "go.exe"
+	}
+	for _, dir := range binDirs {
+		check(filepath.Join(dir, binName))
+	}
+	if p, err := exec.LookPath("go"); err == nil {
+		check(p)
+	}
+	if runtime.GOOS == "windows" {
+		if p, err := exec.LookPath("go.exe"); err == nil {
+			check(p)
+		}
+	}
+	return out
+}
