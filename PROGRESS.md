@@ -15,7 +15,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 ## Tasks
 
 ### Phase 0 — Skeleton
-- [ ] Task 0: Init go.mod, .gitignore, README, git repo
+- [x] Task 0: Init go.mod, .gitignore, README, git repo
 - [ ] Task 1: Service interface + supervisor (`internal/services/manager.go`, `internal/process/supervisor.go`)
 - [ ] Task 2: Config loader + paths (`internal/config`)
 - [ ] Task 3: SQLite state store (`internal/state`)
@@ -47,7 +47,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [ ] Task 19: Build script
 
 ## Session log
-- 2026-10-27: Plan created. Progress tracker initialized.
+- 2026-10-27: Task 0 done — go.mod (module envidev, go 1.27.3), README.md. Next Task 1.
 
 ## Notes / blockers
 - (fill as needed)
