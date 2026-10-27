@@ -18,7 +18,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [x] Task 0: Init go.mod, .gitignore, README, git repo
 - [x] Task 1: Service interface + supervisor (`internal/services/manager.go`, `internal/process/supervisor.go`)
 - [x] Task 2: Config loader + paths (`internal/config`)
-- [ ] Task 3: SQLite state store (`internal/state`)
+- [x] Task 3: SQLite state store (`internal/state`)
 
 ### Phase 1 — Process & Services
 - [ ] Task 4: PID/process launch helpers (Windows + Unix)
@@ -47,7 +47,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [ ] Task 19: Build script
 
 ## Session log
-- 2026-10-27: Task 2 done — config paths (portable/standard mode), subdirs, config.yaml load/save. Tests pass. Next Task 3.
+- 2026-10-27: Task 3 done — SQLite state store (projects, tunnels) with modernc.org/sqlite. Tests pass. Next Task 4.
 
 ## Notes / blockers
 - (fill as needed)
