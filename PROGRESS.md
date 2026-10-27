@@ -27,7 +27,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [x] Task 7: Redis service
 
 ### Phase 2 — Runtimes
-- [ ] Task 8: Node.js runtime manager
+- [x] Task 8: Node.js runtime manager
 - [ ] Task 9: PHP runtime manager
 - [ ] Task 10: Go runtime manager
 
@@ -47,7 +47,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [ ] Task 19: Build script
 
 ## Session log
-- 2026-10-27: Task 7 done — Redis service (conf gen, launch via process launcher, stop via cli/PID, health). Tests pass. Next Task 8.
+- 2026-10-27: Task 8 done — Node.js runtime manager (version, run, detect). Tests pass. Next Task 9.
 
 ## Notes / blockers
 - (fill as needed)
