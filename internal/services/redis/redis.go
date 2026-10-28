@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"text/template"
 	"time"
 
@@ -26,6 +28,7 @@ type Config struct {
 type Service struct {
 	cfg      Config
 	launcher *process.Launcher
+	mu       sync.Mutex
 	running  bool
 	logs     string
 }
@@ -33,6 +36,9 @@ type Service struct {
 // New creates a Redis service.
 func New(cfg Config) *Service {
 	if cfg.Port == 0 {
+		cfg.Port = 6379
+	}
+	if cfg.Port < 1 || cfg.Port > 65535 {
 		cfg.Port = 6379
 	}
 	if cfg.PidDir == "" {
@@ -48,8 +54,9 @@ func New(cfg Config) *Service {
 }
 
 const redisTemplate = `port {{.Port}}
-dir {{.DataDir}}
-logfile {{.LogFile}}
+dir "{{.DataDir}}"
+logfile "{{.LogFile}}"
+dbfilename dump.rdb
 `
 
 type redisData struct {
@@ -58,88 +65,153 @@ type redisData struct {
 	LogFile string
 }
 
+func toSlash(p string) string {
+	return strings.ReplaceAll(p, "\\", "/")
+}
+
+func (s *Service) snapshot() (Config, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg, s.running
+}
+
+func (s *Service) setRunning(v bool) {
+	s.mu.Lock()
+	s.running = v
+	s.mu.Unlock()
+}
+
 func (s *Service) GenerateConfig() error {
-	if s.cfg.ConfPath == "" {
+	cfg, _ := s.snapshot()
+	if cfg.ConfPath == "" {
 		return fmt.Errorf("conf path not configured")
 	}
-	if err := os.MkdirAll(filepath.Dir(s.cfg.ConfPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(cfg.ConfPath), 0755); err != nil {
 		return err
 	}
-	if s.cfg.DataDir != "" {
-		if err := os.MkdirAll(s.cfg.DataDir, 0755); err != nil {
+	if cfg.DataDir != "" {
+		if err := os.MkdirAll(cfg.DataDir, 0755); err != nil {
 			return err
 		}
 	}
 	logFile := ""
-	if s.cfg.DataDir != "" {
-		logFile = filepath.Join(s.cfg.DataDir, "redis.log")
+	if cfg.DataDir != "" {
+		logFile = toSlash(filepath.Join(cfg.DataDir, "redis.log"))
 	}
 	t, err := template.New("redis").Parse(redisTemplate)
 	if err != nil {
 		return err
 	}
-	f, err := os.Create(s.cfg.ConfPath)
+	f, err := os.Create(cfg.ConfPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	return t.Execute(f, redisData{Port: s.cfg.Port, DataDir: s.cfg.DataDir, LogFile: logFile})
+	return t.Execute(f, redisData{Port: cfg.Port, DataDir: toSlash(cfg.DataDir), LogFile: logFile})
 }
 
 func (s *Service) Name() string { return "redis" }
 
 func (s *Service) Start() error {
+	cfg, running := s.snapshot()
+	if running && s.launcher.IsRunning("redis") {
+		return fmt.Errorf("redis already running")
+	}
+	if running {
+		// Stale flag.
+		s.setRunning(false)
+	}
+	if s.launcher.IsRunning("redis") {
+		return fmt.Errorf("redis already running")
+	}
 	if err := s.GenerateConfig(); err != nil {
 		return err
 	}
-	if s.cfg.Binary == "" {
-		return fmt.Errorf("redis binary not configured")
+	if cfg.Binary == "" {
+		return fmt.Errorf("redis-server not found (binary not configured).\n\nFix: put redis-server.exe in the Bin folder shown in Settings → Paths (subfolders are searched too) or add it to PATH, then restart the app")
+	}
+	if _, err := os.Stat(cfg.Binary); err != nil {
+		return fmt.Errorf("redis-server not found at %s.\n\nFix: put redis-server.exe in the Bin folder shown in Settings → Paths (subfolders are searched too) or add it to PATH, then restart the app", cfg.Binary)
 	}
 	if _, err := s.launcher.Start(process.LaunchSpec{
 		Name: "redis",
-		Exe:  s.cfg.Binary,
-		Args: []string{s.cfg.ConfPath},
+		Exe:  cfg.Binary,
+		Args: []string{cfg.ConfPath},
 	}); err != nil {
 		return err
 	}
-	s.running = true
+	s.setRunning(true)
+	ready := false
 	for i := 0; i < 20; i++ {
-		if err := process.TCPHealth(fmt.Sprintf("127.0.0.1:%d", s.cfg.Port), 500*time.Millisecond); err == nil {
+		if err := process.TCPHealth(fmt.Sprintf("127.0.0.1:%d", cfg.Port), 500*time.Millisecond); err == nil {
+			ready = true
 			break
 		}
 		time.Sleep(500 * time.Millisecond)
+	}
+	if !ready {
+		s.setRunning(false)
+		_ = s.launcher.Stop("redis")
+		return fmt.Errorf("redis did not become ready on port %d", cfg.Port)
 	}
 	return nil
 }
 
 func (s *Service) Stop() error {
-	if s.cfg.Cli != "" {
-		_ = exec.Command(s.cfg.Cli, "-p", fmt.Sprintf("%d", s.cfg.Port), "shutdown").Run()
+	cfg, _ := s.snapshot()
+	if cfg.Cli != "" {
+		if _, err := os.Stat(cfg.Cli); err == nil {
+			_ = exec.Command(cfg.Cli, "-p", fmt.Sprintf("%d", cfg.Port), "shutdown", "nosave").Run()
+		}
 	}
 	_ = s.launcher.Stop("redis")
-	s.running = false
+	s.setRunning(false)
 	return nil
 }
 
 func (s *Service) Restart() error {
 	_ = s.Stop()
+	time.Sleep(300 * time.Millisecond)
 	return s.Start()
 }
 
 func (s *Service) Status() services.Status {
-	if !s.running {
+	cfg, running := s.snapshot()
+	if !running {
+		// Reconcile: if process actually running but flag cleared (e.g. restart),
+		// report running.
+		if s.launcher.IsRunning("redis") {
+			return services.StatusRunning
+		}
 		return services.StatusStopped
 	}
-	if err := process.TCPHealth(fmt.Sprintf("127.0.0.1:%d", s.cfg.Port), 500*time.Millisecond); err != nil {
+	if err := process.TCPHealth(fmt.Sprintf("127.0.0.1:%d", cfg.Port), 500*time.Millisecond); err != nil {
+		// If process died, clear flag lazily.
+		if !s.launcher.IsRunning("redis") {
+			return services.StatusError
+		}
 		return services.StatusError
 	}
 	return services.StatusRunning
 }
 
 func (s *Service) Health() error {
-	return process.TCPHealth(fmt.Sprintf("127.0.0.1:%d", s.cfg.Port), 2*time.Second)
+	cfg, _ := s.snapshot()
+	return process.TCPHealth(fmt.Sprintf("127.0.0.1:%d", cfg.Port), 2*time.Second)
 }
 
 func (s *Service) Logs() string {
+	// Prefer on-disk log file when available.
+	cfg, _ := s.snapshot()
+	if cfg.DataDir != "" {
+		if data, err := os.ReadFile(filepath.Join(cfg.DataDir, "redis.log")); err == nil && len(data) > 0 {
+			if len(data) > 8000 {
+				data = data[len(data)-8000:]
+			}
+			return string(data)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.logs
 }

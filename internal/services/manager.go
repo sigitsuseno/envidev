@@ -76,10 +76,15 @@ func (m *Manager) Names() []string {
 }
 
 // StartAll starts every registered service, returning the first error encountered.
+// The service list is snapshotted so no lock is held during blocking Start calls.
 func (m *Manager) StartAll() error {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
+	svcs := make([]Service, 0, len(m.services))
 	for _, s := range m.services {
+		svcs = append(svcs, s)
+	}
+	m.mu.RUnlock()
+	for _, s := range svcs {
 		if err := s.Start(); err != nil {
 			return err
 		}
@@ -90,8 +95,12 @@ func (m *Manager) StartAll() error {
 // StopAll stops every registered service, returning the first error encountered.
 func (m *Manager) StopAll() error {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
+	svcs := make([]Service, 0, len(m.services))
 	for _, s := range m.services {
+		svcs = append(svcs, s)
+	}
+	m.mu.RUnlock()
+	for _, s := range svcs {
 		if err := s.Stop(); err != nil {
 			return err
 		}

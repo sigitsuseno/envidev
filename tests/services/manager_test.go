@@ -12,13 +12,13 @@ func TestServiceInterfaceCompiles(t *testing.T) {
 
 type fakeService struct{}
 
-func (f *fakeService) Name() string                  { return "fake" }
-func (f *fakeService) Start() error                 { return nil }
-func (f *fakeService) Stop() error                  { return nil }
-func (f *fakeService) Restart() error               { return nil }
-func (f *fakeService) Status() services.Status      { return services.StatusStopped }
-func (f *fakeService) Health() error                { return nil }
-func (f *fakeService) Logs() string                { return "" }
+func (f *fakeService) Name() string            { return "fake" }
+func (f *fakeService) Start() error            { return nil }
+func (f *fakeService) Stop() error             { return nil }
+func (f *fakeService) Restart() error          { return nil }
+func (f *fakeService) Status() services.Status { return services.StatusStopped }
+func (f *fakeService) Health() error           { return nil }
+func (f *fakeService) Logs() string            { return "" }
 
 func TestManagerRegisterAndStartAll(t *testing.T) {
 	m := services.NewManager()
@@ -38,4 +38,3 @@ func TestManagerRegisterAndStartAll(t *testing.T) {
 		t.Fatalf("expected 1 service, got %d", len(m.Names()))
 	}
 }
-

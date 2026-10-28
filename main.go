@@ -1,7 +1,7 @@
 package main
 
-import "fmt"
+import "envidev/internal/app"
 
 func main() {
-	fmt.Println("EnvDev - desktop bundle wrapper (core build)")
+	app.Run()
 }

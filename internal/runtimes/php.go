@@ -1,12 +1,14 @@
 package runtimes
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"envidev/internal/process"
 )
@@ -19,8 +21,9 @@ type PHPRuntime struct {
 
 // PHPManager manages a selected PHP runtime.
 type PHPManager struct {
-	Binary  string
-	CGIBin  string
+	Binary   string
+	CGIBin   string
+	PidDir   string
 	launcher *process.Launcher
 }
 
@@ -29,12 +32,21 @@ func NewPHP(binary string) *PHPManager {
 	if binary == "" {
 		binary = "php"
 	}
-	return &PHPManager{Binary: binary, CGIBin: "php-cgi", launcher: process.NewLauncher(os.TempDir())}
+	pidDir := os.TempDir()
+	return &PHPManager{Binary: binary, CGIBin: "php-cgi", PidDir: pidDir, launcher: process.NewLauncher(pidDir)}
 }
 
-// Version returns the php version string.
+// SetPidDir redirects FastCGI PID files (e.g. to the app pids dir).
+func (m *PHPManager) SetPidDir(dir string) {
+	m.PidDir = dir
+	m.launcher = process.NewLauncher(dir)
+}
+
+// Version returns the php version string (5s timeout, first line only).
 func (m *PHPManager) Version() (string, error) {
-	out, err := exec.Command(m.Binary, "--version").CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, m.Binary, "--version").CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("php version: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -46,10 +58,12 @@ func (m *PHPManager) Version() (string, error) {
 	return line, nil
 }
 
-// Run executes a PHP script and returns combined output.
+// Run executes a PHP script and returns combined output (30s timeout).
 func (m *PHPManager) Run(scriptPath string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	cmdArgs := append([]string{scriptPath}, args...)
-	cmd := exec.Command(m.Binary, cmdArgs...)
+	cmd := exec.CommandContext(ctx, m.Binary, cmdArgs...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("php run: %w: %s", err, strings.TrimSpace(string(out)))
@@ -61,6 +75,12 @@ func (m *PHPManager) Run(scriptPath string, args ...string) (string, error) {
 func (m *PHPManager) StartFastCGI(name string, port int) error {
 	if m.CGIBin == "" {
 		return fmt.Errorf("php-cgi binary not configured")
+	}
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("invalid fastcgi port %d", port)
+	}
+	if m.launcher.IsRunning(name) {
+		return fmt.Errorf("fastcgi already running: %s", name)
 	}
 	if _, err := m.launcher.Start(process.LaunchSpec{
 		Name: name,
@@ -80,13 +100,15 @@ func (m *PHPManager) StopFastCGI(name string) error {
 // DetectPHP searches the given directories (and PATH) for php binaries.
 func DetectPHP(binDirs []string) []PHPRuntime {
 	seen := map[string]bool{}
-	var out []PHPRuntime
+	out := []PHPRuntime{}
 	check := func(path string) {
 		if path == "" || seen[path] {
 			return
 		}
 		seen[path] = true
-		cmd := exec.Command(path, "--version")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, path, "--version")
 		o, err := cmd.CombinedOutput()
 		if err != nil {
 			return
@@ -103,6 +125,9 @@ func DetectPHP(binDirs []string) []PHPRuntime {
 		nodeName = "php.exe"
 	}
 	for _, dir := range binDirs {
+		if dir == "" {
+			continue
+		}
 		check(filepath.Join(dir, nodeName))
 	}
 	if p, err := exec.LookPath("php"); err == nil {

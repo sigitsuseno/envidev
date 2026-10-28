@@ -1,11 +1,14 @@
 package tunnel
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
 )
 
 // CertPath returns the default cloudflared cert.pem location.
@@ -28,17 +31,27 @@ func HasCert() bool {
 
 // Login runs `cloudflared tunnel login` interactively.
 func Login(binary string) error {
+	_, err := LoginCapture(binary)
+	return err
+}
+
+// LoginCapture runs `cloudflared tunnel login` and returns its output.
+// It waits up to 5 minutes (browser flow) before timing out.
+func LoginCapture(binary string) (string, error) {
 	if binary == "" {
 		binary = "cloudflared"
 	}
-	cmd := exec.Command(binary, "tunnel", "login")
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("cloudflared tunnel login: %w", err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "tunnel", "login")
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		return string(out), fmt.Errorf("cloudflared tunnel login timed out after 5m (complete the browser step and retry): %s", strings.TrimSpace(string(out)))
 	}
-	return nil
+	if err != nil {
+		return string(out), fmt.Errorf("cloudflared tunnel login: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
 
 // EnsureCert guides: returns an error if cert missing.

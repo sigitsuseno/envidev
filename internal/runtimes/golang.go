@@ -1,11 +1,13 @@
 package runtimes
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // GoRuntime describes a detected Go installation.
@@ -27,24 +29,28 @@ func NewGo(binary string) *GoManager {
 	return &GoManager{Binary: binary}
 }
 
-// Version returns the go version string.
+// Version returns the go version string (10s timeout).
 func (m *GoManager) Version() (string, error) {
-	out, err := exec.Command(m.Binary, "version").CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, m.Binary, "version").CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("go version: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-// Run executes `go run` on the given path/package and returns combined output.
+// Run executes `go run` on the given target/package and returns combined output.
 func (m *GoManager) Run(target string, args ...string) (string, error) {
 	return m.RunInDir("", target, args...)
 }
 
-// RunInDir executes `go run` with the given working directory.
+// RunInDir executes `go run` with the given working directory (60s timeout).
 func (m *GoManager) RunInDir(dir, target string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
 	cmdArgs := append([]string{"run", target}, args...)
-	cmd := exec.Command(m.Binary, cmdArgs...)
+	cmd := exec.CommandContext(ctx, m.Binary, cmdArgs...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -55,9 +61,14 @@ func (m *GoManager) RunInDir(dir, target string, args ...string) (string, error)
 	return string(out), nil
 }
 
-// ModInit runs `go mod init` in dir if no go.mod exists.
+// ModInit runs `go mod init` in dir if no go.mod exists (15s timeout).
 func (m *GoManager) ModInit(dir, module string) error {
-	cmd := exec.Command(m.Binary, "mod", "init", module)
+	if module == "" {
+		return fmt.Errorf("module name required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, m.Binary, "mod", "init", module)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -69,13 +80,15 @@ func (m *GoManager) ModInit(dir, module string) error {
 // DetectGo searches the given directories (and PATH) for go binaries.
 func DetectGo(binDirs []string) []GoRuntime {
 	seen := map[string]bool{}
-	var out []GoRuntime
+	out := []GoRuntime{}
 	check := func(path string) {
 		if path == "" || seen[path] {
 			return
 		}
 		seen[path] = true
-		cmd := exec.Command(path, "version")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, path, "version")
 		o, err := cmd.CombinedOutput()
 		if err != nil {
 			return
@@ -88,6 +101,9 @@ func DetectGo(binDirs []string) []GoRuntime {
 		binName = "go.exe"
 	}
 	for _, dir := range binDirs {
+		if dir == "" {
+			continue
+		}
 		check(filepath.Join(dir, binName))
 	}
 	if p, err := exec.LookPath("go"); err == nil {

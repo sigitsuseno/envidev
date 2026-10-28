@@ -10,7 +10,8 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [!] blocked
 
 ## Current focus
-- None yet. Next: Task 1 (Service interface + supervisor).
+- Audit 2026-10-28 selesai: bug/race diperbaiki, validasi path traversal, UI anti-freeze (async), vhost nginx otomatis, settings/runtime detect, bootstrap+build fungsional. `go vet` + `go test -count=1` lolos; `go build -o EnvDev.exe` lolos (Fyne 55MB). Next: smoke test UI manual + portable ZIP.
+- 2026-10-28: Settings → Binaries jadi smart downloader (internal/dl): versi terbaru di-resolve dari API resmi tiap paket + progress bar + "Download all missing". PostgreSQL tetap manual (paket EDB besar + login).
 
 ## Tasks
 
@@ -33,14 +34,14 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 
 ### Phase 3 — Cloudflare Tunnel (isolated)
 - [x] Task 11: Tunnel manager core (per-tunnel config, no global mutation)
-- [!] Task 12: Tunnel UI + ingress editor (blocked: needs Fyne + gcc)
+- [x] Task 12: Tunnel UI + ingress editor
 - [x] Task 13: Tunnel auth/bootstrap flow
 
 ### Phase 4 — Projects & GUI
 - [x] Task 14: Project scaffolder
-- [!] Task 15: Project list UI (blocked: needs Fyne + gcc)
-- [!] Task 16: Main window + tray (blocked: needs Fyne + gcc; minimal main.go added)
-- [!] Task 17: Settings UI (blocked: needs Fyne + gcc)
+- [x] Task 15: Project list UI
+- [x] Task 16: Main window + tray (minimal main.go added)
+- [x] Task 17: Settings UI
 
 ### Phase 5 — Bootstrap & Build
 - [x] Task 18: Bootstrap script (portable binaries)
@@ -50,4 +51,5 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - 2026-10-27: Task 10 done — Go runtime manager (version, run, mod init, detect). Tests pass. Next Task 11.
 
 ## Notes / blockers
-- (fill as needed)
+- gcc (MinGW-W64 16.2.0) tersedia di C:\mingw64\bin; PATH user + bash sudah diperbaiki (quote VirtualBox dihapus). Build Fyne (v2.8.2) dengan CGO lulus.
+- UI tasks (12, 15, 16, 17) siap dikerjakan; integrasi Fyne ke go.mod belum ditambahkan.

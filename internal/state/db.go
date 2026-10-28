@@ -2,6 +2,8 @@ package state
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -35,10 +37,17 @@ type Tunnel struct {
 
 // Open opens (or creates) a SQLite database at path and runs migrations.
 func Open(path string) (*DB, error) {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, err
+		}
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err
 	}
+	// SQLite + concurrent writes: serialize through a single connection.
+	db.SetMaxOpenConns(1)
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, err
@@ -59,6 +68,9 @@ func (d *DB) Close() error {
 
 // CreateProject inserts a project row.
 func (d *DB) CreateProject(p Project) error {
+	if d == nil || d.db == nil {
+		return sql.ErrConnDone
+	}
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = time.Now().UTC()
 	}
@@ -69,14 +81,26 @@ func (d *DB) CreateProject(p Project) error {
 	return err
 }
 
+// DeleteProject removes a project row by name.
+func (d *DB) DeleteProject(name string) error {
+	if d == nil || d.db == nil {
+		return sql.ErrConnDone
+	}
+	_, err := d.db.Exec(`DELETE FROM projects WHERE name = ?`, name)
+	return err
+}
+
 // ListProjects returns all projects ordered by id.
 func (d *DB) ListProjects() ([]Project, error) {
+	if d == nil || d.db == nil {
+		return nil, sql.ErrConnDone
+	}
 	rows, err := d.db.Query(`SELECT id, name, path, type, created_at FROM projects ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Project
+	out := []Project{}
 	for rows.Next() {
 		var p Project
 		var created string
@@ -93,6 +117,9 @@ func (d *DB) ListProjects() ([]Project, error) {
 
 // CreateTunnel inserts a tunnel row.
 func (d *DB) CreateTunnel(t Tunnel) error {
+	if d == nil || d.db == nil {
+		return sql.ErrConnDone
+	}
 	_, err := d.db.Exec(
 		`INSERT INTO tunnels(name, hostname, service, port, status, config_path, creds_path) VALUES(?,?,?,?,?,?,?)`,
 		t.Name, t.Hostname, t.Service, t.Port, t.Status, t.ConfigPath, t.CredsPath,
@@ -102,18 +129,33 @@ func (d *DB) CreateTunnel(t Tunnel) error {
 
 // DeleteTunnel removes a tunnel row by name.
 func (d *DB) DeleteTunnel(name string) error {
+	if d == nil || d.db == nil {
+		return sql.ErrConnDone
+	}
 	_, err := d.db.Exec(`DELETE FROM tunnels WHERE name = ?`, name)
+	return err
+}
+
+// UpdateTunnelStatus updates the status column for a tunnel by name.
+func (d *DB) UpdateTunnelStatus(name, status string) error {
+	if d == nil || d.db == nil {
+		return sql.ErrConnDone
+	}
+	_, err := d.db.Exec(`UPDATE tunnels SET status = ? WHERE name = ?`, status, name)
 	return err
 }
 
 // ListTunnels returns all tunnels ordered by id.
 func (d *DB) ListTunnels() ([]Tunnel, error) {
+	if d == nil || d.db == nil {
+		return nil, sql.ErrConnDone
+	}
 	rows, err := d.db.Query(`SELECT id, name, hostname, service, port, status, config_path, creds_path FROM tunnels ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Tunnel
+	out := []Tunnel{}
 	for rows.Next() {
 		var t Tunnel
 		if err := rows.Scan(&t.ID, &t.Name, &t.Hostname, &t.Service, &t.Port, &t.Status, &t.ConfigPath, &t.CredsPath); err != nil {

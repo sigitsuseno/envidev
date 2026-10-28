@@ -1,0 +1,170 @@
+package ui
+
+import (
+	"fmt"
+	"os"
+
+	"envidev/internal/projects"
+	"envidev/internal/services/nginx"
+	"envidev/internal/state"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/widget"
+)
+
+// ProjectsView renders project scaffolding and list.
+func ProjectsView(ctx *Context) fyne.CanvasObject {
+	header := sectionTitle("Projects")
+
+	nameEntry := widget.NewEntry()
+	nameEntry.SetPlaceHolder("my-app (letters, numbers, - _)")
+	typeSelect := widget.NewSelect([]string{"php", "go", "node"}, func(string) {})
+	typeSelect.SetSelected("php")
+
+	status := widget.NewLabel("")
+	status.Wrapping = fyne.TextWrapWord
+
+	listBox := container.NewVBox()
+
+	var refresh func()
+	// render rebuilds the list widgets. Main-thread only.
+	render := func(projs []state.Project, listErr error) {
+		listBox.Objects = nil
+		if listErr != nil {
+			setLabel(status, "list error: "+listErr.Error())
+			listBox.Refresh()
+			return
+		}
+		if len(projs) == 0 {
+			info := widget.NewLabel("No projects yet. Create one above.")
+			info.Wrapping = fyne.TextWrapWord
+			listBox.Add(info)
+		}
+		for _, p := range projs {
+			pp := p
+			lbl := widget.NewLabel(fmt.Sprintf("%s (%s)", pp.Name, pp.Type))
+			lbl.Wrapping = fyne.TextWrapWord
+			pathLbl := widget.NewLabel(pp.Path)
+			pathLbl.Wrapping = fyne.TextWrapWord
+			openBtn := widget.NewButton("Open folder", func() {
+				if err := openFolder(pp.Path); err != nil {
+					dialog.ShowError(err, ctx.Window)
+				}
+			})
+			delBtn := widget.NewButton("Delete", func() {
+				dialog.ShowConfirm("Delete project", fmt.Sprintf("Remove %q from list? Files on disk are kept.", pp.Name), func(ok bool) {
+					if !ok {
+						return
+					}
+					// Callback runs on main thread; do IO in background.
+					go func() {
+						if err := ctx.DB.DeleteProject(pp.Name); err != nil {
+							showErr(err, ctx.Window)
+							return
+						}
+						if svc, ok := ctx.Services.Get("nginx"); ok {
+							if ng, ok := svc.(*nginx.Service); ok {
+								_ = ng.RemoveVHost(pp.Name + ".test")
+							}
+						}
+						fyne.Do(func() {
+							setLabel(status, "Deleted: "+pp.Name)
+							refresh()
+						})
+					}()
+				}, ctx.Window)
+			})
+			card := container.NewVBox(
+				lbl,
+				pathLbl,
+				container.NewHBox(openBtn, delBtn),
+				widget.NewSeparator(),
+			)
+			listBox.Add(card)
+		}
+		listBox.Refresh()
+	}
+
+	refresh = func() {
+		if ctx.DB == nil {
+			fyne.Do(func() {
+				setLabel(status, "Database unavailable.")
+				empty := widget.NewLabel("No database — restart the app.")
+				empty.Wrapping = fyne.TextWrapWord
+				listBox.Objects = nil
+				listBox.Add(empty)
+				listBox.Refresh()
+			})
+			return
+		}
+		// DB query off the main thread; render back on it.
+		go func() {
+			projs, err := ctx.DB.ListProjects()
+			fyne.Do(func() { render(projs, err) })
+		}()
+	}
+	refresh()
+
+	createBtn := widget.NewButton("Create project", func() {
+		name := nameEntry.Text
+		if err := projects.ValidateName(name); err != nil {
+			status.SetText(err.Error())
+			return
+		}
+		if ctx.DB == nil {
+			status.SetText("Database unavailable — cannot save project.")
+			return
+		}
+		ptype := projects.Type(typeSelect.Selected)
+		status.SetText("Creating " + name + "…")
+		go func() {
+			path, err := projects.Scaffold(ctx.Paths.Projects, name, ptype)
+			if err != nil {
+				setLabel(status, "scaffold error: "+err.Error())
+				return
+			}
+			if err := ctx.DB.CreateProject(state.Project{Name: name, Path: path, Type: string(ptype)}); err != nil {
+				// Roll back scaffold dir to avoid orphan folders.
+				_ = os.RemoveAll(path)
+				setLabel(status, "db error: "+err.Error())
+				return
+			}
+			// Best-effort: register nginx vhost <name>.test.
+			if svc, ok := ctx.Services.Get("nginx"); ok {
+				if ng, ok := svc.(*nginx.Service); ok {
+					ngPort := 80
+					if ctx.Config != nil && ctx.Config.Services != nil {
+						if sc, ok := ctx.Config.Services["nginx"]; ok && sc.Port >= 1 {
+							ngPort = sc.Port
+						}
+					}
+					_ = ng.AddVHost(nginx.VHost{ServerName: name + ".test", Root: path, Port: ngPort})
+				}
+			}
+			fyne.Do(func() {
+				status.SetText("created: " + path)
+				refresh()
+			})
+		}()
+	})
+
+	form := widget.NewCard("New project", "", container.NewVBox(
+		container.NewGridWithColumns(2,
+			widget.NewLabel("Name"), nameEntry,
+			widget.NewLabel("Type"), typeSelect,
+		),
+		container.NewHBox(createBtn),
+		status,
+	))
+
+	refreshBtn := widget.NewButton("Refresh", func() { refresh() })
+
+	top := container.NewVBox(
+		header,
+		form,
+		container.NewHBox(widget.NewLabelWithStyle("Your projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), refreshBtn),
+	)
+	return container.NewBorder(top, nil, nil, nil, container.NewScroll(listBox))
+}

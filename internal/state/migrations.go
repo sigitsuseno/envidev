@@ -22,6 +22,8 @@ func Migrate(db *sql.DB) error {
 			config_path TEXT NOT NULL,
 			creds_path TEXT NOT NULL
 		);`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_name ON projects(name);`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_tunnels_name ON tunnels(name);`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
