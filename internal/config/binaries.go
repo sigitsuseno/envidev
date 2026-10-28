@@ -33,10 +33,19 @@ func ResolveBinary(binDir string, names ...string) string {
 				return candidate
 			}
 		}
-		if found := searchTree(binDir, names, 3); found != "" {
-			return found
-		}
-	}
+		if found := searchTree(binDir, names, 3); len(found) > 0 {
+			// Respect the caller's priority order: names[0] wins even when
+			// another wanted binary sorts first on disk (e.g. php.exe vs
+			// php-cgi.exe, redis-server.exe vs redis-cli.exe).
+			for _, n := range names {
+				if n == "" {
+					continue
+				}
+				if p := found[strings.ToLower(filepath.Base(n))]; p != "" {
+					return p
+				}
+			}
+		}	}
 	for _, n := range names {
 		if n == "" {
 			continue
@@ -61,15 +70,16 @@ func isFile(p string) bool {
 }
 
 // searchTree looks for any of names (matched by base name, case-insensitive
-// on Windows) up to maxDepth levels under root.
-func searchTree(root string, names []string, maxDepth int) string {
+// on Windows) up to maxDepth levels under root. It returns every wanted binary
+// it found, keyed by lower-case base name.
+func searchTree(root string, names []string, maxDepth int) map[string]string {
 	want := map[string]bool{}
 	for _, n := range names {
 		want[strings.ToLower(filepath.Base(n))] = true
 	}
-	var found string
+	found := map[string]string{}
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || found != "" {
+		if err != nil {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
@@ -82,9 +92,13 @@ func searchTree(root string, names []string, maxDepth int) string {
 			}
 			return nil
 		}
-		if !d.IsDir() && want[strings.ToLower(d.Name())] {
-			found = path
-			return filepath.SkipAll
+		if !d.IsDir() {
+			key := strings.ToLower(d.Name())
+			if want[key] {
+				if _, ok := found[key]; !ok {
+					found[key] = path
+				}
+			}
 		}
 		return nil
 	})

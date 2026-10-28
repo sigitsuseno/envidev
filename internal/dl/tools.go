@@ -69,9 +69,9 @@ func ToolByID(id string) *Tool {
 // Pinned fallbacks used when the network/API is unavailable.
 var pinned = map[string]DownloadSpec{
 	"nginx":       {ToolID: "nginx", Version: "1.26.2 (pinned)", URL: "https://nginx.org/download/nginx-1.26.2.zip", Filename: "nginx-1.26.2.zip"},
-	"redis":       {ToolID: "redis", Version: "5.0.14.1 (pinned)", URL: "https://github.com/tporadowski/redis/releases/download/v5.0.14.1/Redis-5.0.14.1-Windows-x64.zip", Filename: "Redis-5.0.14.1-Windows-x64.zip"},
+	"redis":       {ToolID: "redis", Version: "5.0.14.1 (pinned)", URL: "https://github.com/tporadowski/redis/releases/download/v5.0.14.1/Redis-x64-5.0.14.1.zip", Filename: "Redis-x64-5.0.14.1.zip"},
 	"node":        {ToolID: "node", Version: "v20.18.1 (pinned)", URL: "https://nodejs.org/dist/v20.18.1/node-v20.18.1-win-x64.zip", Filename: "node-v20.18.1-win-x64.zip"},
-	"php":         {ToolID: "php", Version: "8.3.13 (pinned)", URL: "https://windows.php.net/downloads/releases/php-8.3.13-Win32-vs16-x64.zip", Filename: "php-8.3.13-Win32-vs16-x64.zip"},
+	"php":         {ToolID: "php", Version: "8.5.12-1 (pinned)", URL: "https://downloads.php.net/~windows/releases/php-8.5.12-1-Win32-vs17-x64.zip", Filename: "php-8.5.12-1-Win32-vs17-x64.zip"},
 	"go":          {ToolID: "go", Version: "go1.27.3 (pinned)", URL: "https://dl.google.com/go/go1.27.3.windows-amd64.zip", Filename: "go1.27.3.windows-amd64.zip"},
 	"cloudflared": {ToolID: "cloudflared", Version: "latest", URL: "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe", Filename: "cloudflared-windows-amd64.exe"},
 }
@@ -285,56 +285,74 @@ func fileVersion(file string) string {
 
 // --- php (source: https://windows.php.net/download, official windows builds) ---
 
-var phpRe = regexp.MustCompile(`php-(\d+\.\d+\.\d+)-Win32-vs\d+-x64\.zip`)
+var phpRe = regexp.MustCompile(`(?:https?://[^"'\s<>]+|/[^"'\s<>]+)?(php-(\d+\.\d+\.\d+(?:-\d+)?)-Win32-vs\d+-x64\.zip)`)
 
 // ParsePHPZip picks the newest x64 release zip link from a download page.
-// Links may be absolute or site-relative (/downloads/releases/...).
+// Links may be absolute (https://downloads.php.net/...), site-relative
+// (/downloads/releases/...) or bare file names.
+// Thread-safe (non-NTS) builds are preferred; NTS archives do not match phpRe.
 func ParsePHPZip(html string) (file, url string, err error) {
 	matches := phpRe.FindAllStringSubmatch(html, -1)
 	if len(matches) == 0 {
 		return "", "", fmt.Errorf("no php x64 zip link found")
 	}
-	best, bestVer := "", ""
-	for _, m := range matches {
-		if best == "" || compareSemver(m[1], bestVer) > 0 {
-			best, bestVer = m[0], m[1]
+	best := 0
+	for i, m := range matches {
+		if compareSemver(m[2], matches[best][2]) > 0 {
+			best = i
 		}
 	}
-	u := best
-	if strings.HasPrefix(best, "/") {
-		u = "https://windows.php.net" + best
-	} else if !strings.HasPrefix(best, "http") {
-		u = "https://windows.php.net/downloads/releases/" + best
+	m := matches[best]
+	file = m[1]   // php-<ver>-Win32-vsNN-x64.zip
+	link := m[0]  // may include the full href or a site-relative path
+	u := link
+	switch {
+	case strings.HasPrefix(link, "http"):
+		// already absolute
+	case strings.HasPrefix(link, "/"):
+		u = "https://windows.php.net" + link
+	default:
+		u = "https://windows.php.net/downloads/releases/" + file
 	}
-	return bestFile(best), u, nil
-}
-
-func bestFile(link string) string {
-	if i := strings.LastIndex(link, "/"); i >= 0 {
-		return link[i+1:]
-	}
-	return link
+	return file, u, nil
 }
 
 func compareSemver(a, b string) int {
-	pa := strings.Split(a, ".")
-	pb := strings.Split(b, ".")
+	av, ar := parsePHPVersion(a)
+	bv, br := parsePHPVersion(b)
 	for i := 0; i < 3; i++ {
-		var x, y int
-		if i < len(pa) {
-			x, _ = strconv.Atoi(pa[i])
-		}
-		if i < len(pb) {
-			y, _ = strconv.Atoi(pb[i])
-		}
-		if x != y {
-			if x > y {
+		if av[i] != bv[i] {
+			if av[i] > bv[i] {
 				return 1
 			}
 			return -1
 		}
 	}
+	if ar != br {
+		if ar > br {
+			return 1
+		}
+		return -1
+	}
 	return 0
+}
+
+// parsePHPVersion splits "8.5.12-1" into numeric parts and a revision.
+func parsePHPVersion(v string) ([3]int, int) {
+	var nums [3]int
+	rev := 0
+	if i := strings.Index(v, "-"); i >= 0 {
+		rev, _ = strconv.Atoi(v[i+1:])
+		v = v[:i]
+	}
+	for i, p := range strings.Split(v, ".") {
+		if i >= 3 {
+			break
+		}
+		n, _ := strconv.Atoi(p)
+		nums[i] = n
+	}
+	return nums, rev
 }
 
 func resolvePHP(ctx context.Context) (DownloadSpec, error) {
@@ -388,9 +406,10 @@ func resolveRedis(ctx context.Context) (DownloadSpec, error) {
 		return DownloadSpec{}, err
 	}
 	raw, _ := json.Marshal(rel)
-	url, err := FindGithubAsset(raw, "windows", "x64", ".zip")
+	// Assets are named like Redis-x64-5.0.14.1.zip (the .msi must be skipped).
+	url, err := FindGithubAsset(raw, "x64", ".zip")
 	if err != nil {
-		url, err = FindGithubAsset(raw, "windows", ".zip")
+		url, err = FindGithubAsset(raw, ".zip")
 	}
 	if err != nil {
 		return DownloadSpec{}, err

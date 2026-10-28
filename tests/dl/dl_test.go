@@ -79,12 +79,45 @@ func TestParsePHPZipPicksNewest(t *testing.T) {
 	}
 }
 
+func TestParsePHPZipRevisionAndNTS(t *testing.T) {
+	// Current naming on windows.php.net: version plus a build revision, and
+	// an NTS variant that must not be chosen for php.exe/php-cgi.exe.
+	html := `<a href="https://downloads.php.net/~windows/releases/archives/php-8.5.12-1-nts-Win32-vs17-x64.zip">NTS</a>
+	<a href="https://downloads.php.net/~windows/releases/archives/php-8.5.11-1-Win32-vs17-x64.zip">zip</a>
+	<a href="https://downloads.php.net/~windows/releases/archives/php-8.5.12-1-Win32-vs17-x64.zip">zip</a>`
+	file, url, err := dl.ParsePHPZip(html)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file != "php-8.5.12-1-Win32-vs17-x64.zip" {
+		t.Fatalf("file = %s", file)
+	}
+	if url != "https://downloads.php.net/~windows/releases/archives/"+file {
+		t.Fatalf("url = %s", url)
+	}
+}
+
 func TestFindGithubAsset(t *testing.T) {
 	data := []byte(`{"tag_name":"v5.0.14.1","assets":[
 		{"name":"Redis-5.0.14.1-Windows-x64.zip","browser_download_url":"https://example.com/redis.zip"},
 		{"name":"source.tar.gz","browser_download_url":"https://example.com/src.tgz"}
 	]}`)
 	url, err := dl.FindGithubAsset(data, "windows", "x64", ".zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if url != "https://example.com/redis.zip" {
+		t.Fatalf("url = %s", url)
+	}
+}
+
+func TestFindGithubAssetRedisLayout(t *testing.T) {
+	// tporadowski/redis assets are named Redis-x64-<ver>.zip plus an .msi.
+	data := []byte(`{"tag_name":"v5.0.14.1","assets":[
+		{"name":"Redis-x64-5.0.14.1.msi","browser_download_url":"https://example.com/redis.msi"},
+		{"name":"Redis-x64-5.0.14.1.zip","browser_download_url":"https://example.com/redis.zip"}
+	]}`)
+	url, err := dl.FindGithubAsset(data, "x64", ".zip")
 	if err != nil {
 		t.Fatal(err)
 	}
