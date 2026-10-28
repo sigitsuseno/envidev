@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Paths holds resolved application directories.
@@ -18,11 +19,22 @@ type Paths struct {
 	Portable   bool
 }
 
-// DetectMode decides whether to run in portable mode (data dir next to the
-// executable) or standard mode (%LOCALAPPDATA%\EnvDev). exeDir is the
-// directory containing the executable.
+// DetectMode decides where all EnvDev state lives. The app is portable by
+// default, like Laragon: everything sits next to the executable so the folder
+// can be copied to another PC.
+//
+// Order:
+//  1. ENVDEV_HOME env var (explicit override, always portable).
+//  2. The executable's directory when it is writable (portable).
+//  3. %LOCALAPPDATA%\EnvDev when the exe dir is read-only (e.g. Program Files).
 func DetectMode(exeDir string) (string, bool) {
-	if info, err := os.Stat(filepath.Join(exeDir, "data")); err == nil && info.IsDir() {
+	if v := strings.TrimSpace(os.Getenv("ENVDEV_HOME")); v != "" {
+		if abs, err := filepath.Abs(v); err == nil {
+			return abs, true
+		}
+		return v, true
+	}
+	if exeDir != "" && dirWritable(exeDir) {
 		return exeDir, true
 	}
 	local := os.Getenv("LOCALAPPDATA")
@@ -31,6 +43,19 @@ func DetectMode(exeDir string) (string, bool) {
 		local = os.TempDir()
 	}
 	return filepath.Join(local, "EnvDev"), false
+}
+
+// dirWritable reports whether new files can be created in dir (portable mode
+// needs to write next to the exe).
+func dirWritable(dir string) bool {
+	f, err := os.CreateTemp(dir, ".envdev-write-test-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
 }
 
 // NewPaths resolves and creates all application directories for the given

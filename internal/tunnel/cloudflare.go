@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"envidev/internal/process"
 	"envidev/internal/state"
@@ -70,16 +72,14 @@ func (m *Manager) LoadFromDB(tunnels []state.Tunnel) {
 			Service:    st.Service,
 			Port:       st.Port,
 			Dir:        m.TunnelDir(st.Name),
-			ConfigPath: st.ConfigPath,
-			CredsPath:  st.CredsPath,
+			ConfigPath: filepath.Join(m.TunnelDir(st.Name), "config.yml"),
+			CredsPath:  filepath.Join(m.TunnelDir(st.Name), "creds.json"),
 			Status:     st.Status,
 		}
-		if t.ConfigPath == "" {
-			t.ConfigPath = filepath.Join(t.Dir, "config.yml")
-		}
-		if t.CredsPath == "" {
-			t.CredsPath = filepath.Join(t.Dir, "creds.json")
-		}
+		// Never trust stored absolute paths: derive them from the current data
+		// dir so a copied/moved portable folder keeps working, then rewrite the
+		// config with the new paths.
+		_ = m.WriteConfig(t)
 		// Reconcile persisted status with actual process liveness.
 		if process.NewLauncher(t.Dir).IsRunning("cloudflared") {
 			t.Status = "running"
@@ -159,6 +159,9 @@ func (m *Manager) WriteConfig(t Tunnel) error {
 	}
 	if m.cfg.DataDir != "" && !withinDir(m.cfg.DataDir, t.ConfigPath) {
 		return fmt.Errorf("config path escapes data dir: %s", t.ConfigPath)
+	}
+	if m.cfg.DataDir != "" && !withinDir(m.cfg.DataDir, t.CredsPath) {
+		return fmt.Errorf("credentials path escapes data dir: %s", t.CredsPath)
 	}
 	if err := os.MkdirAll(filepath.Dir(t.ConfigPath), 0755); err != nil {
 		return err
@@ -268,16 +271,34 @@ func (m *Manager) Start(name string) error {
 			return fmt.Errorf("cloudflared not found at %s.\n\nFix: put cloudflared.exe in the Bin folder shown in Settings → Paths or add it to PATH, then restart the app", m.cfg.Binary)
 		}
 	}
+	if _, err := os.Stat(t.CredsPath); err != nil {
+		return fmt.Errorf("tunnel %q is not provisioned yet (missing credentials file).\n\nClick Provision first (needs Cloudflare login).", name)
+	}
 	launcher := process.NewLauncher(t.Dir)
 	if launcher.IsRunning("cloudflared") {
 		return fmt.Errorf("tunnel already running: %s", name)
 	}
+	pidFile := filepath.Join(t.Dir, "cloudflared-runtime.pid")
+	logFile := filepath.Join(t.Dir, "cloudflared.log")
 	if _, err := launcher.Start(process.LaunchSpec{
 		Name: "cloudflared",
 		Exe:  m.cfg.Binary,
-		Args: []string{"tunnel", "--config", t.ConfigPath, "run", name},
+		Args: runArgs(t.ConfigPath, pidFile, logFile, name),
 	}); err != nil {
 		return err
+	}
+	// cloudflared exits quickly on bad config/credentials; surface the real
+	// error instead of leaving a stale "running" row.
+	time.Sleep(1200 * time.Millisecond)
+	if !launcher.IsRunning("cloudflared") {
+		m.mu.Lock()
+		t.Status = "error"
+		m.tunnels[name] = t
+		m.mu.Unlock()
+		if m.db != nil {
+			_ = m.db.UpdateTunnelStatus(name, "error")
+		}
+		return fmt.Errorf("cloudflared exited immediately.%s", logTail(logFile))
 	}
 	m.mu.Lock()
 	m.launchers[name] = launcher
@@ -318,6 +339,10 @@ func (m *Manager) Stop(name string) error {
 // Provision creates the tunnel in Cloudflare (requires cert + network) and
 // stores the resulting credentials file in the tunnel directory. It updates
 // the tunnel config afterwards.
+//
+// Everything stays inside the app data dir: the origin cert is passed with
+// --origincert and the credentials are written with --credentials-file, so an
+// existing ~/.cloudflared setup on the same PC is never touched.
 func (m *Manager) Provision(name string) error {
 	m.mu.Lock()
 	t, ok := m.tunnels[name]
@@ -329,32 +354,36 @@ func (m *Manager) Provision(name string) error {
 	if binary == "" {
 		return fmt.Errorf("cloudflared binary not configured")
 	}
-	cmd := exec.Command(binary, "tunnel", "create", name)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("cloudflared tunnel create: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	text := string(out)
-	re := regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
-	match := re.FindString(text)
-	if match == "" {
-		return fmt.Errorf("could not parse tunnel id from output: %s", strings.TrimSpace(text))
-	}
-	// cloudflared writes credentials to ~/.cloudflared/<uuid>.json
-	home, err := os.UserHomeDir()
-	if err != nil {
+	if err := m.EnsureCert(); err != nil {
 		return err
 	}
-	src := filepath.Join(home, ".cloudflared", match+".json")
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return fmt.Errorf("credentials file not found: %w", err)
+	if m.cfg.DataDir != "" && !withinDir(m.cfg.DataDir, t.CredsPath) {
+		return fmt.Errorf("credentials path escapes data dir: %s", t.CredsPath)
+	}
+	if _, err := os.Stat(t.CredsPath); err == nil {
+		return fmt.Errorf("tunnel %q is already provisioned (%s exists).\n\nDelete the credentials file to re-provision, or use another tunnel name.", name, t.CredsPath)
 	}
 	if err := os.MkdirAll(filepath.Dir(t.CredsPath), 0755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(t.CredsPath, data, 0600); err != nil {
-		return err
+
+	cmd := exec.Command(binary, createArgs(m.CertPath(), t.CredsPath, name)...)
+	out, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		if strings.Contains(strings.ToLower(text), "already exists") {
+			return fmt.Errorf("a tunnel named %q already exists in your Cloudflare account.\n\nTunnel names are account-wide, so pick a different name here (EnvDev will not reuse another installation's tunnel).\n\ncloudflared: %s", name, text)
+		}
+		return fmt.Errorf("cloudflared tunnel create: %w: %s", err, text)
+	}
+	id := credsTunnelID(t.CredsPath)
+	if id == "" {
+		// Fallback: parse the UUID from the CLI output.
+		re := regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
+		id = re.FindString(text)
+	}
+	if id == "" {
+		return fmt.Errorf("could not determine tunnel id from output: %s", text)
 	}
 	m.mu.Lock()
 	m.tunnels[name] = t
@@ -366,6 +395,60 @@ func (m *Manager) Provision(name string) error {
 		_ = m.db.UpdateTunnelStatus(name, t.Status)
 	}
 	return nil
+}
+
+// createArgs builds the cloudflared arguments for provisioning. The cert and
+// credentials paths are explicit so no global ~/.cloudflared file is used.
+func createArgs(certPath, credsPath, name string) []string {
+	return []string{
+		"tunnel",
+		"--origincert", certPath,
+		"--no-autoupdate",
+		"create",
+		"--credentials-file", credsPath,
+		name,
+	}
+}
+
+// runArgs builds the cloudflared arguments for running a tunnel. Config, PID
+// and log files all live in the per-tunnel directory.
+func runArgs(confPath, pidFile, logFile, name string) []string {
+	return []string{
+		"tunnel",
+		"--config", confPath,
+		"--no-autoupdate",
+		"--pidfile", pidFile,
+		"--logfile", logFile,
+		"run", name,
+	}
+}
+
+// credsTunnelID reads the tunnel UUID from a cloudflared credentials file.
+func credsTunnelID(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var c struct {
+		TunnelID string `json:"TunnelID"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(c.TunnelID)
+}
+
+// logTail returns the tail of a log file for error messages.
+func logTail(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	const max = 1500
+	if len(b) > max {
+		b = b[len(b)-max:]
+	}
+	return "\n\ncloudflared.log:\n" + strings.TrimSpace(string(b))
 }
 
 // Status returns the stored status for a tunnel.

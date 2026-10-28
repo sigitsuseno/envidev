@@ -1,8 +1,17 @@
+# Runtime dirs (portable layout: everything lives next to EnvDev.exe)
 bin/
 data/
 logs/
 pids/
+projects/
+tunnels/
+cloudflared/
+config.yaml
+
+# Build output / distribution bundles
+dist/
 *.exe
+*.exe~
 *.test
 /vendor/
 .env

@@ -177,18 +177,18 @@ func TunnelsView(ctx *Context) fyne.CanvasObject {
 		status,
 	))
 
-	// cert status + login (uses configured binary, async, non-blocking).
-	certLbl := widget.NewLabel("cert.pem: " + boolStr(tunnel.HasCert()))
+	// App-private cert + login: cert.pem lives in <root>\cloudflared and
+	// ~/.cloudflared of any other cloudflared install is left untouched.
+	certLbl := widget.NewLabel(certStatusText(ctx))
 	certLbl.Wrapping = fyne.TextWrapWord
-	loginBtn := widget.NewButton("cloudflared login", func() {
-		bin := ctx.Tunnels.Binary()
-		if bin == "" {
-			bin = "cloudflared"
-		}
-		status.SetText("Launching login (" + bin + " tunnel login)… complete the browser step.")
+	certPathLbl := widget.NewLabel("cert: " + ctx.Tunnels.CertPath())
+	certPathLbl.Wrapping = fyne.TextWrapWord
+	loginBtn := widget.NewButton("Login (app-only)", func() {
+		status.SetText("Launching login (browser). Cert will be stored in the app folder…")
 		go func() {
-			out, err := tunnel.LoginCapture(bin)
+			out, err := ctx.Tunnels.LoginCapture()
 			fyne.Do(func() {
+				certLbl.SetText(certStatusText(ctx))
 				if err != nil {
 					status.SetText("login error: " + err.Error())
 					if out != "" {
@@ -197,18 +197,31 @@ func TunnelsView(ctx *Context) fyne.CanvasObject {
 					return
 				}
 				status.SetText("login done.")
-				certLbl.SetText("cert.pem: " + boolStr(tunnel.HasCert()))
 				if out != "" {
 					dialog.ShowInformation("cloudflared login", out, ctx.Window)
 				}
 			})
 		}()
 	})
+	importBtn := widget.NewButton("Import existing login", func() {
+		if err := ctx.Tunnels.ImportCert(); err != nil {
+			status.SetText("import error: " + err.Error())
+			return
+		}
+		certLbl.SetText(certStatusText(ctx))
+		status.SetText("imported " + tunnel.GlobalCertPath() + " (original file untouched)")
+	})
+	if ctx.Tunnels.HasCert() || !tunnel.HasGlobalCert() {
+		importBtn.Disable()
+	}
 	refreshBtn := widget.NewButton("Refresh", func() { refresh() })
 
-	authCard := widget.NewCard("Cloudflare auth", "Runs `tunnel login` once; cert stays in ~/.cloudflared.", container.NewVBox(
-		container.NewHBox(certLbl, loginBtn),
-	))
+	authCard := widget.NewCard("Cloudflare auth",
+		"cert.pem disimpan di folder aplikasi (bukan ~/.cloudflared). Login/import tidak mengubah setup cloudflared lain di PC.",
+		container.NewVBox(
+			container.NewHBox(certLbl, loginBtn, importBtn),
+			certPathLbl,
+		))
 
 	top := container.NewVBox(
 		header,
@@ -233,4 +246,15 @@ func boolStr(b bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+// certStatusText describes the app-private cloudflared cert state.
+func certStatusText(ctx *Context) string {
+	if ctx.Tunnels.HasCert() {
+		return "cert.pem: " + boolStr(true) + " (app-only)"
+	}
+	if tunnel.HasGlobalCert() {
+		return "cert.pem: " + boolStr(false) + " — existing login found on this PC (Import or Login)"
+	}
+	return "cert.pem: " + boolStr(false) + " — login once via browser"
 }

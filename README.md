@@ -9,10 +9,30 @@ Sedang dalam pengembangan. Lihat `PROGRESS.md` dan plan di `.hermes/plans/`.
 ## Build
 
 ```powershell
-go build ./...
-go test ./...
+scripts\build.ps1                 # vet + test + build EnvDev.exe (GUI)
 ```
+
+## Portabel (Laragon-style)
+
+Aplikasi **portabel secara default**: semua state ada di folder yang sama dengan
+`EnvDev.exe` — `bin\`, `data\`, `logs\`, `pids\`, `projects\`, `tunnels\`,
+`cloudflared\`, dan `config.yaml`. Tidak ada yang ditulis ke `%LOCALAPPDATA%`,
+jadi folder bisa langsung di-copy ke PC lain (Windows x64) dan dijalankan.
+
+Kalau exe diletakkan di folder read-only (mis. `Program Files`), aplikasi otomatis
+fallback ke `%LOCALAPPDATA%\EnvDev`. Override manual: set `ENVDEV_HOME`.
+
+Buat folder distribusi bersih (opsional + ZIP):
+
+```powershell
+scripts\portable.ps1 -Build -WithBinaries           # dist\EnvDev siap copy
+scripts\portable.ps1 -WithBinaries -WithData -Zip   # ikut DB/projects + ZIP
+```
+
+Path absolut di `nginx.conf`, `redis.conf`, dan config tunnel dibuat ulang saat
+start, jadi pindah drive letter/user tetap jalan. `config.yaml` menyimpan port.
 
 ## Distribusi
 
-Portable ZIP (tanpa MSI, karena Windows Installer rusak di mesin build). Lihat `scripts/bootstrap.ps1` dan `scripts/build.ps1` (akan ditambahkan pada task selanjutnya).
+Portable ZIP (tanpa MSI, karena Windows Installer rusak di mesin build). Lihat
+`scripts/portable.ps1` dan `scripts/build.ps1`.

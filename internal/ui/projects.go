@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"envidev/internal/projects"
 	"envidev/internal/services/nginx"
@@ -44,12 +45,18 @@ func ProjectsView(ctx *Context) fyne.CanvasObject {
 		}
 		for _, p := range projs {
 			pp := p
+			// Paths are stored relative to the app root so the portable folder
+			// can be moved; older rows may still hold absolute paths.
+			abs := pp.Path
+			if abs != "" && !filepath.IsAbs(abs) {
+				abs = filepath.Join(ctx.Paths.Root, abs)
+			}
 			lbl := widget.NewLabel(fmt.Sprintf("%s (%s)", pp.Name, pp.Type))
 			lbl.Wrapping = fyne.TextWrapWord
-			pathLbl := widget.NewLabel(pp.Path)
+			pathLbl := widget.NewLabel(abs)
 			pathLbl.Wrapping = fyne.TextWrapWord
 			openBtn := widget.NewButton("Open folder", func() {
-				if err := openFolder(pp.Path); err != nil {
+				if err := openFolder(abs); err != nil {
 					dialog.ShowError(err, ctx.Window)
 				}
 			})
@@ -125,7 +132,7 @@ func ProjectsView(ctx *Context) fyne.CanvasObject {
 				setLabel(status, "scaffold error: "+err.Error())
 				return
 			}
-			if err := ctx.DB.CreateProject(state.Project{Name: name, Path: path, Type: string(ptype)}); err != nil {
+			if err := ctx.DB.CreateProject(state.Project{Name: name, Path: relToRoot(ctx.Paths.Root, path), Type: string(ptype)}); err != nil {
 				// Roll back scaffold dir to avoid orphan folders.
 				_ = os.RemoveAll(path)
 				setLabel(status, "db error: "+err.Error())

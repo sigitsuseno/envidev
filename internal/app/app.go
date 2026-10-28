@@ -73,6 +73,26 @@ func Run() {
 	})
 	_ = svcMgr.Register(ng)
 
+	// Restore project vhosts so <name>.test keeps working after a restart or
+	// after the portable folder was moved to another PC (paths are stored
+	// relative to the app root).
+	if db != nil {
+		if projs, err := db.ListProjects(); err != nil {
+			log.Println("list projects:", err)
+		} else {
+			for _, p := range projs {
+				root := p.Path
+				if root == "" {
+					continue
+				}
+				if !filepath.IsAbs(root) {
+					root = filepath.Join(paths.Root, root)
+				}
+				_ = ng.AddVHost(nginx.VHost{ServerName: p.Name + ".test", Root: root, Port: ngPort})
+			}
+		}
+	}
+
 	pg := postgres.New(postgres.Config{
 		Initdb:  pgInit,
 		PgCtl:   pgCtl,

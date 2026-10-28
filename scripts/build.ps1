@@ -23,7 +23,16 @@ if ($outDir -and -not (Test-Path $outDir)) {
     New-Item -ItemType Directory -Path $outDir | Out-Null
 }
 
-go vet ./...
+# Keep downloaded toolchains (bin\go\...) out of the main module's package
+# graph, otherwise `go test ./...` walks into GOROOT sources.
+$binDir = Join-Path (Split-Path -Parent $PSScriptRoot) "bin"
+if ((Test-Path $binDir) -and -not (Test-Path (Join-Path $binDir "go.mod"))) {
+    "module envidev/tools`n`ngo 1.21`n" | Set-Content -Path (Join-Path $binDir "go.mod") -Encoding utf8
+}
+
+# bin\ now lives inside the portable folder and contains the Go toolchain
+# itself, so ./... would try to lint GOROOT sources. Use explicit packages.
+go vet . ./internal/... ./tests/...
 if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
 
 go test ./internal/... ./tests/...

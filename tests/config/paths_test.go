@@ -9,27 +9,38 @@ import (
 )
 
 func TestDetectPortableMode(t *testing.T) {
+	// Portable by default: a writable exe dir is used as-is, no marker needed.
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "data"), 0755); err != nil {
-		t.Fatal(err)
-	}
 	gotRoot, portable := config.DetectMode(root)
 	if !portable {
-		t.Fatal("expected portable mode")
+		t.Fatal("expected portable mode for a writable exe dir")
 	}
 	if gotRoot != root {
 		t.Fatalf("root = %s, want %s", gotRoot, root)
 	}
 
-	root2 := t.TempDir()
+	// Not writable (e.g. Program Files): fall back to LOCALAPPDATA.
 	local := t.TempDir()
 	t.Setenv("LOCALAPPDATA", local)
-	gotRoot2, portable2 := config.DetectMode(root2)
+	missing := filepath.Join(t.TempDir(), "no-such-dir")
+	gotRoot2, portable2 := config.DetectMode(missing)
 	if portable2 {
-		t.Fatal("expected standard mode")
+		t.Fatal("expected standard mode for an unwritable exe dir")
 	}
 	if gotRoot2 != filepath.Join(local, "EnvDev") {
 		t.Fatalf("root = %s, want %s", gotRoot2, filepath.Join(local, "EnvDev"))
+	}
+}
+
+func TestDetectModeHomeOverride(t *testing.T) {
+	custom := t.TempDir()
+	t.Setenv("ENVDEV_HOME", custom)
+	gotRoot, portable := config.DetectMode(t.TempDir())
+	if !portable {
+		t.Fatal("ENVDEV_HOME should be portable")
+	}
+	if gotRoot != custom {
+		t.Fatalf("root = %s, want %s", gotRoot, custom)
 	}
 }
 
