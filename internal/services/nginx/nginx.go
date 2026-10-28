@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"text/template"
 	"time"
@@ -134,11 +135,19 @@ events {
     worker_connections  1024;
 }
 http {
-    include       mime.types;
-    default_type  application/octet-stream;
+{{if .MimeTypes}}    include       "{{.MimeTypes}}";
+{{end}}    default_type  application/octet-stream;
     sendfile      on;
     keepalive_timeout  65;
     access_log  "{{.AccessLog}}";
+
+    # Keep nginx temp files inside the app data dir: the extracted binary
+    # folder may not be writable, and paths must not depend on the prefix.
+    client_body_temp_path "{{.TempDir}}/client_body";
+    proxy_temp_path       "{{.TempDir}}/proxy";
+    fastcgi_temp_path     "{{.TempDir}}/fastcgi";
+    uwsgi_temp_path       "{{.TempDir}}/uwsgi";
+    scgi_temp_path        "{{.TempDir}}/scgi";
 
     server {
         listen       {{.Port}};
@@ -166,6 +175,8 @@ type templateData struct {
 	PidFile   string
 	LogFile   string
 	AccessLog string
+	MimeTypes string
+	TempDir   string
 }
 
 // GenerateConfig renders the nginx configuration to ConfPath.
@@ -193,19 +204,51 @@ func (s *Service) GenerateConfig() error {
 	if dir == "" || dir == "." {
 		dir = "."
 	}
+	// nginx treats backslash as an escape character inside quoted strings, so
+	// every Windows path in the config must use forward slashes. Relative
+	// includes are also resolved against nginx's prefix, which breaks when the
+	// conf lives in the data dir — hence absolute paths everywhere.
+	mimeTypes := ""
+	if cfg.Binary != "" {
+		binDir := filepath.Dir(cfg.Binary)
+		for _, candidate := range []string{
+			filepath.Join(binDir, "conf", "mime.types"),
+			filepath.Join(binDir, "mime.types"),
+		} {
+			if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+				mimeTypes = candidate
+				break
+			}
+		}
+	}
+	tempDir := filepath.Join(dir, "nginx-temp")
+	for _, sub := range []string{"client_body", "proxy", "fastcgi", "uwsgi", "scgi"} {
+		if err := os.MkdirAll(filepath.Join(tempDir, sub), 0755); err != nil {
+			return err
+		}
+	}
+
 	f, err := os.Create(cfg.ConfPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 
+	slashVHosts := make([]VHost, len(vhosts))
+	for i, v := range vhosts {
+		v.Root = filepath.ToSlash(v.Root)
+		slashVHosts[i] = v
+	}
+
 	data := templateData{
 		Port:      cfg.Port,
-		Root:      cfg.Root,
-		VHosts:    vhosts,
-		PidFile:   filepath.Join(dir, "nginx.pid"),
-		LogFile:   filepath.Join(dir, "error.log"),
-		AccessLog: filepath.Join(dir, "access.log"),
+		Root:      filepath.ToSlash(cfg.Root),
+		VHosts:    slashVHosts,
+		PidFile:   filepath.ToSlash(filepath.Join(dir, "nginx.pid")),
+		LogFile:   filepath.ToSlash(filepath.Join(dir, "error.log")),
+		AccessLog: filepath.ToSlash(filepath.Join(dir, "access.log")),
+		MimeTypes: filepath.ToSlash(mimeTypes),
+		TempDir:   filepath.ToSlash(tempDir),
 	}
 	return t.Execute(f, data)
 }
@@ -222,34 +265,73 @@ func (s *Service) Start() error {
 		// Stale flag: clear and continue.
 		s.setRunning(false)
 	}
-	if err := s.GenerateConfig(); err != nil {
-		return err
-	}
 	if cfg.Binary == "" {
 		return fmt.Errorf("nginx.exe not found (binary not configured).\n\nFix: put nginx.exe in the Bin folder shown in Settings → Paths (subfolders are searched too) or add it to PATH, then restart the app")
 	}
 	if _, err := os.Stat(cfg.Binary); err != nil {
 		return fmt.Errorf("nginx.exe not found at %s.\n\nFix: put nginx.exe in the Bin folder shown in Settings → Paths (subfolders are searched too) or add it to PATH, then restart the app", cfg.Binary)
 	}
+	if err := s.GenerateConfig(); err != nil {
+		return err
+	}
 	// Ensure root exists so nginx can serve.
 	_ = os.MkdirAll(cfg.Root, 0755)
+	addr := fmt.Sprintf("127.0.0.1:%d", cfg.Port)
+
+	// Fail fast when another web server already owns the port (XAMPP/Apache,
+	// IIS, ...). nginx would only report a cryptic bind() error.
+	if err := process.TCPHealth(addr, 300*time.Millisecond); err == nil {
+		return fmt.Errorf("nginx can't start: port %d is already in use.\n\nOther web servers (XAMPP/Apache, IIS, ...) are probably running.\n\nOptions:\n1. Stop the other server and press Start again.\n2. Change the nginx port in Settings → Service ports (e.g. 8080), save, then restart the app.", cfg.Port)
+	}
+
+	// nginx on Windows does not daemonize: it keeps running in the foreground.
+	// Launch it detached and probe the port instead of waiting for it to exit.
 	prefix := filepath.Dir(cfg.Binary)
-	out, err := exec.Command(cfg.Binary, "-p", prefix, "-c", cfg.ConfPath).CombinedOutput()
-	s.mu.Lock()
-	s.logs = string(out)
-	s.mu.Unlock()
-	if err != nil {
-		return fmt.Errorf("nginx start: %w: %s", err, out)
+	cmd := exec.Command(cfg.Binary, "-p", prefix, "-c", cfg.ConfPath)
+	cmd.Dir = prefix
+	process.Detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("nginx start: %w", err)
 	}
-	s.setRunning(true)
-	// Best-effort readiness probe (don't fail start if slow).
-	for i := 0; i < 10; i++ {
-		if err := process.TCPHealth(fmt.Sprintf("127.0.0.1:%d", cfg.Port), 300*time.Millisecond); err == nil {
-			break
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		if err := process.TCPHealth(addr, 300*time.Millisecond); err == nil {
+			s.setRunning(true)
+			return nil
 		}
-		time.Sleep(200 * time.Millisecond)
+		select {
+		case <-exited:
+			// nginx validates its config at startup; the reason is in error.log.
+			return fmt.Errorf("nginx failed to start (port %d).%s", cfg.Port, s.errorLogTail())
+		default:
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			return fmt.Errorf("nginx did not open port %d within 8s.%s", cfg.Port, s.errorLogTail())
+		}
+		time.Sleep(150 * time.Millisecond)
 	}
-	return nil
+}
+
+// errorLogTail returns the tail of nginx's error log for diagnostics.
+func (s *Service) errorLogTail() string {
+	cfg, _, _ := s.snapshot()
+	path := filepath.Join(filepath.Dir(cfg.ConfPath), "error.log")
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	const max = 1200
+	if len(b) > max {
+		b = b[len(b)-max:]
+	}
+	return "\n\nerror.log:\n" + strings.TrimSpace(string(b))
 }
 
 func (s *Service) Stop() error {

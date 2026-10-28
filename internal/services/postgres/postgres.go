@@ -137,31 +137,64 @@ func (s *Service) Start() error {
 			return fmt.Errorf("initdb: %w: %s", err, out)
 		}
 	}
-	out, err := s.run(s.bin("pg_ctl", cfg.PgCtl),
+
+	addr := fmt.Sprintf("127.0.0.1:%d", cfg.Port)
+	if err := process.TCPHealth(addr, 300*time.Millisecond); err == nil {
+		return fmt.Errorf("postgres can't start: port %d is already in use.\n\nAnother PostgreSQL (or service) is probably running.\n\nOptions:\n1. Stop the other server and press Start again.\n2. Change the postgres port in Settings → Service ports, save, then restart the app.", cfg.Port)
+	}
+
+	// pg_ctl start leaves the postmaster running in the background; the child
+	// inherits stdio, so CombinedOutput() would block forever. Detach it and
+	// poll the port instead.
+	cmd := exec.Command(s.bin("pg_ctl", cfg.PgCtl),
 		"-D", cfg.DataDir,
 		"-l", cfg.LogFile,
 		"-o", fmt.Sprintf("-p %d", cfg.Port),
 		"start",
 	)
-	s.setLogs(out)
-	if err != nil {
-		return fmt.Errorf("pg_ctl start: %w: %s", err, out)
+	process.Detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("pg_ctl start: %w", err)
 	}
-	s.setRunning(true)
-	// Wait for readiness; fail if never ready.
-	ready := false
-	for i := 0; i < 20; i++ {
-		if err := process.TCPHealth(fmt.Sprintf("127.0.0.1:%d", cfg.Port), 500*time.Millisecond); err == nil {
-			ready = true
-			break
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if err := process.TCPHealth(addr, 400*time.Millisecond); err == nil {
+			s.setRunning(true)
+			return nil
 		}
-		time.Sleep(500 * time.Millisecond)
+		select {
+		case err := <-done:
+			if err != nil {
+				return fmt.Errorf("pg_ctl start: %w%s", err, s.serverLogTail())
+			}
+			// pg_ctl exited cleanly but the server is still starting up.
+		default:
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("postgres did not become ready on port %d.%s", cfg.Port, s.serverLogTail())
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
-	if !ready {
-		s.setRunning(false)
-		return fmt.Errorf("postgres did not become ready on port %d", cfg.Port)
+}
+
+// serverLogTail returns the tail of the postmaster log for diagnostics.
+func (s *Service) serverLogTail() string {
+	cfg, _ := s.snapshot()
+	if cfg.LogFile == "" {
+		return ""
 	}
-	return nil
+	b, err := os.ReadFile(cfg.LogFile)
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	const max = 1200
+	if len(b) > max {
+		b = b[len(b)-max:]
+	}
+	return "\n\npostgres.log:\n" + strings.TrimSpace(string(b))
 }
 
 func (s *Service) Stop() error {

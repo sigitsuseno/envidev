@@ -133,6 +133,10 @@ func (s *Service) Start() error {
 	if _, err := os.Stat(cfg.Binary); err != nil {
 		return fmt.Errorf("redis-server not found at %s.\n\nFix: put redis-server.exe in the Bin folder shown in Settings → Paths (subfolders are searched too) or add it to PATH, then restart the app", cfg.Binary)
 	}
+	addr := fmt.Sprintf("127.0.0.1:%d", cfg.Port)
+	if err := process.TCPHealth(addr, 300*time.Millisecond); err == nil {
+		return fmt.Errorf("redis can't start: port %d is already in use.\n\nAnother Redis (or service) is probably running.\n\nOptions:\n1. Stop the other server and press Start again.\n2. Change the redis port in Settings → Service ports, save, then restart the app.", cfg.Port)
+	}
 	if _, err := s.launcher.Start(process.LaunchSpec{
 		Name: "redis",
 		Exe:  cfg.Binary,
@@ -165,6 +169,23 @@ func (s *Service) Stop() error {
 		}
 	}
 	_ = s.launcher.Stop("redis")
+	// Wait briefly for the port to close so the UI shows the real state
+	// (SHUTDOWN is asynchronous).
+	addr := fmt.Sprintf("127.0.0.1:%d", cfg.Port)
+	for i := 0; i < 30; i++ {
+		if err := process.TCPHealth(addr, 150*time.Millisecond); err != nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// Also wait for the process to disappear, otherwise IsRunning() keeps
+	// reporting a live PID and Status() stays "running" for a moment.
+	for i := 0; i < 30; i++ {
+		if !s.launcher.IsRunning("redis") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	s.setRunning(false)
 	return nil
 }

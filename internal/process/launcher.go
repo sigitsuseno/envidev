@@ -48,6 +48,16 @@ func (l *Launcher) pidPath(name string) string {
 	return filepath.Join(l.PidDir, name+".pid")
 }
 
+// Detach makes cmd run independently of the parent process: no console window,
+// its own process group, and discarded stdio. Servers such as nginx run in the
+// foreground instead of daemonizing, so callers must not wait on them.
+func Detach(cmd *exec.Cmd) {
+	cmd.SysProcAttr = platformSysProcAttr()
+	cmd.Stdin = nil
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+}
+
 // Start launches the process detached, writes a PID file, and returns the PID.
 // It refuses to start when a live process is already tracked (prevents orphans).
 // Stale PID files from dead processes are cleaned up automatically.
