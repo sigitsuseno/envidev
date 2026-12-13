@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"sort"
-	"time"
 
 	"envidev/internal/services"
 
@@ -24,7 +23,7 @@ func newServiceRow(name string, svc services.Service, withLogs bool) *serviceRow
 	r := &serviceRow{name: name, svc: svc}
 	// Construction happens on the main thread: direct widget calls are fine.
 	r.statusLbl = widget.NewLabel(name + ": " + string(svc.Status()))
-	r.badgeBox = container.NewHBox(statusBadge(string(svc.Status())))
+	r.badgeBox = container.NewHBox(statusDot(string(svc.Status())))
 	if withLogs {
 		r.logView = readOnlyLog(svc.Logs())
 	}
@@ -39,7 +38,7 @@ func (r *serviceRow) pollStatus() string {
 // applyBadge updates widgets. Main-thread only — call via fyne.Do.
 func (r *serviceRow) applyBadge(status string) {
 	r.statusLbl.SetText(r.name + ": " + status)
-	r.badgeBox.Objects = []fyne.CanvasObject{statusBadge(status)}
+	r.badgeBox.Objects = []fyne.CanvasObject{statusDot(status)}
 	r.badgeBox.Refresh()
 }
 
@@ -67,93 +66,6 @@ func (r *serviceRow) refreshLogsAsync() {
 		text := r.svc.Logs()
 		fyne.Do(func() { r.applyLogs(text) })
 	}()
-}
-
-// Dashboard renders service status and controls with live refresh.
-func Dashboard(ctx *Context) fyne.CanvasObject {
-	header := sectionTitle("Dashboard — Services")
-	globalStatus := widget.NewLabel("Ready.")
-	globalStatus.Wrapping = fyne.TextWrapWord
-
-	names := ctx.Services.Names()
-	sort.Strings(names)
-
-	rows := make([]*serviceRow, 0, len(names))
-	list := container.NewVBox()
-	for _, name := range names {
-		svc, ok := ctx.Services.Get(name)
-		if !ok {
-			continue
-		}
-		row := newServiceRow(name, svc, false)
-		rows = append(rows, row)
-
-		// Capture for closures.
-		rr := row
-		startBtn := widget.NewButton("Start", func() {
-			s := rr.svc
-			runAsync(globalStatus, ctx.Window, "Starting "+rr.name, s.Start, func() {
-				// onDone already runs on main thread (via runAsync).
-				rr.refreshBadgeAsync()
-			})
-		})
-		stopBtn := widget.NewButton("Stop", func() {
-			s := rr.svc
-			runAsync(globalStatus, ctx.Window, "Stopping "+rr.name, s.Stop, func() {
-				rr.refreshBadgeAsync()
-			})
-		})
-		restartBtn := widget.NewButton("Restart", func() {
-			s := rr.svc
-			runAsync(globalStatus, ctx.Window, "Restarting "+rr.name, s.Restart, func() {
-				rr.refreshBadgeAsync()
-			})
-		})
-		card := container.NewVBox(
-			container.NewHBox(rr.statusLbl, rr.badgeBox),
-			container.NewHBox(startBtn, stopBtn, restartBtn),
-			widget.NewSeparator(),
-		)
-		list.Add(card)
-	}
-
-	refreshAll := func() {
-		for _, r := range rows {
-			r.refreshBadgeAsync()
-		}
-	}
-	// Live refresh every 5s: poll in background, batch UI update on main thread.
-	go func() {
-		t := time.NewTicker(5 * time.Second)
-		defer t.Stop()
-		for range t.C {
-			type upd struct {
-				row    *serviceRow
-				status string
-			}
-			var updates []upd
-			for _, r := range rows {
-				updates = append(updates, upd{r, r.pollStatus()})
-			}
-			fyne.Do(func() {
-				for _, u := range updates {
-					u.row.applyBadge(u.status)
-				}
-			})
-		}
-	}()
-
-	refreshBtn := widget.NewButton("Refresh status", func() { refreshAll() })
-	startAll := widget.NewButton("Start All", func() {
-		runAsync(globalStatus, ctx.Window, "Starting all", ctx.Services.StartAll, func() { refreshAll() })
-	})
-	stopAll := widget.NewButton("Stop All", func() {
-		runAsync(globalStatus, ctx.Window, "Stopping all", ctx.Services.StopAll, func() { refreshAll() })
-	})
-
-	controls := container.NewHBox(refreshBtn, startAll, stopAll)
-	bottom := container.NewVBox(controls, globalStatus)
-	return container.NewBorder(header, bottom, nil, nil, container.NewScroll(list))
 }
 
 // ServicesView renders a services tab with logs.
@@ -209,7 +121,7 @@ func ServicesView(ctx *Context) fyne.CanvasObject {
 			}()
 		})
 		list.Add(container.NewVBox(
-			container.NewHBox(rr.statusLbl, rr.badgeBox),
+			container.NewHBox(rr.badgeBox, rr.statusLbl),
 			container.NewHBox(startBtn, stopBtn, restartBtn, healthBtn),
 			rr.logView,
 			widget.NewSeparator(),

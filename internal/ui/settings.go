@@ -16,10 +16,8 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// SettingsView renders settings and paths.
-func SettingsView(ctx *Context) fyne.CanvasObject {
-	header := sectionTitle("Settings")
-
+// portsCard renders service port editors (Preferences → Services & Ports).
+func portsCard(ctx *Context) fyne.CanvasObject {
 	nginxPort := widget.NewEntry()
 	nginxPort.SetText(fmt.Sprintf("%d", ctx.Config.Services["nginx"].Port))
 	pgPort := widget.NewEntry()
@@ -66,16 +64,7 @@ func SettingsView(ctx *Context) fyne.CanvasObject {
 		status.SetText("Saved. Restart services (or the app) to apply new ports.")
 	})
 
-	pathsCard := widget.NewCard("Paths", "Resolved at startup ("+modeLabel(ctx)+")", container.NewVBox(
-		pathRow("Root", ctx.Paths.Root),
-		pathRow("Bin", ctx.Paths.Bin),
-		pathRow("Data", ctx.Paths.Data),
-		pathRow("Projects", ctx.Paths.Projects),
-		pathRow("Tunnels", ctx.Paths.Tunnels),
-		pathRow("Config", ctx.Paths.ConfigFile),
-	))
-
-	portsCard := widget.NewCard("Service ports", "Saved to config.yaml. Restart to apply.", container.NewVBox(
+	return widget.NewCard("Service ports", "Saved to config.yaml. Restart EnvDev (or the services) to apply.", container.NewVBox(
 		container.NewGridWithColumns(2,
 			widget.NewLabel("nginx port"), nginxPort,
 			widget.NewLabel("postgres port"), pgPort,
@@ -84,12 +73,20 @@ func SettingsView(ctx *Context) fyne.CanvasObject {
 		container.NewHBox(saveBtn),
 		status,
 	))
+}
 
-	runtimeCard := runtimeVersionsCard(ctx)
-
-	binCard := binariesCard(ctx)
-
-	return container.NewScroll(container.NewVBox(header, binCard, pathsCard, portsCard, runtimeCard))
+// pathsCard lists the resolved application directories.
+func pathsCard(ctx *Context) fyne.CanvasObject {
+	return widget.NewCard("Paths", "Resolved at startup ("+modeLabel(ctx)+")", container.NewVBox(
+		pathRow("Root", ctx.Paths.Root),
+		pathRow("Bin", ctx.Paths.Bin),
+		pathRow("Data", ctx.Paths.Data),
+		pathRow("Logs", ctx.Paths.Logs),
+		pathRow("Projects", ctx.Paths.Projects),
+		pathRow("Document root", ctx.DocumentRoot()),
+		pathRow("Tunnels", ctx.Paths.Tunnels),
+		pathRow("Config", ctx.Paths.ConfigFile),
+	))
 }
 
 // binariesCard shows resolved binary paths with smart per-package downloads.

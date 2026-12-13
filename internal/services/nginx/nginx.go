@@ -53,6 +53,24 @@ func New(cfg Config) *Service {
 	return &Service{cfg: cfg}
 }
 
+// SetRoot changes the default document root and regenerates nginx.conf.
+func (s *Service) SetRoot(root string) error {
+	if strings.TrimSpace(root) == "" {
+		return fmt.Errorf("document root is empty")
+	}
+	s.mu.Lock()
+	s.cfg.Root = root
+	s.mu.Unlock()
+	return s.GenerateConfig()
+}
+
+// Root returns the current default document root.
+func (s *Service) Root() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.Root
+}
+
 // SetVHosts replaces the virtual host list.
 func (s *Service) SetVHosts(vhosts []VHost) {
 	s.mu.Lock()

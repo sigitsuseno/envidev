@@ -2,18 +2,64 @@ package ui
 
 import (
 	"image/color"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"envidev/internal/process"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
+
+// LocalIP returns the first non-loopback IPv4 address, for the title/status
+// bar (Laragon shows the LAN IP in its title).
+func LocalIP() string {
+	addrs, err := net.InterfaceAddrs()
+	if err == nil {
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok || ipnet.IP.IsLoopback() {
+				continue
+			}
+			if ip4 := ipnet.IP.To4(); ip4 != nil {
+				return ip4.String()
+			}
+		}
+	}
+	return "127.0.0.1"
+}
+
+// statusText converts a service status into a Laragon-ish label.
+func statusText(s string) string {
+	switch s {
+	case "running":
+		return "Running"
+	case "error":
+		return "Error"
+	default:
+		return "Stopped"
+	}
+}
+
+// openTerminal starts an interactive shell in dir in a new console window.
+func openTerminal(dir string) error {
+	if dir == "" {
+		dir = "."
+	}
+	shell := "sh"
+	if runtime.GOOS == "windows" {
+		shell = "cmd.exe"
+	}
+	return process.OpenConsole(shell, nil, dir)
+}
 
 // relToRoot stores path relative to root when possible (portable folders can
 // be moved to another PC); falls back to the absolute path.
@@ -43,18 +89,24 @@ func statusColor(s string) color.Color {
 // statusBadge returns a small colored dot + status text.
 // Must be called on the Fyne main thread (use uiDo from goroutines).
 func statusBadge(status string) fyne.CanvasObject {
-	dot := canvas.NewText("● ", statusColor(status))
-	dot.TextSize = 16
+	dot := statusDot(status)
 	lbl := widget.NewLabel(status)
 	return container.NewHBox(dot, lbl)
 }
 
-// sectionTitle returns a bold title label with bottom spacing.
+// statusDot returns just the colored service-state dot.
+func statusDot(status string) fyne.CanvasObject {
+	dot := canvas.NewText("●", statusColor(status))
+	dot.TextSize = 16
+	return dot
+}
+
+// sectionTitle returns a bold page title with a bottom separator.
 func sectionTitle(text string) fyne.CanvasObject {
-	return container.NewVBox(
-		widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		widget.NewSeparator(),
-	)
+	title := canvas.NewText(text, theme.Color(theme.ColorNameForeground))
+	title.TextSize = 20
+	title.TextStyle = fyne.TextStyle{Bold: true}
+	return container.NewVBox(title, widget.NewSeparator())
 }
 
 // uiDo schedules fn on the Fyne main thread. All widget SetText/Refresh/

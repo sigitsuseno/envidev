@@ -38,7 +38,7 @@ try {
     New-Item -ItemType Directory -Force -Path $out | Out-Null
     Copy-Item $exe $out
 
-    foreach ($d in @("bin", "data", "logs", "pids", "projects", "tunnels", "cloudflared")) {
+    foreach ($d in @("bin", "data", "logs", "pids", "projects", "www", "tunnels", "cloudflared")) {
         New-Item -ItemType Directory -Force -Path (Join-Path $out $d) | Out-Null
     }
 
@@ -63,10 +63,15 @@ try {
         if (Test-Path (Join-Path $root "config.yaml")) {
             Copy-Item (Join-Path $root "config.yaml") $out
         }
+        $srcWww = Join-Path $root "www"
+        if (Test-Path $srcWww) {
+            robocopy $srcWww (Join-Path $out "www") /E /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy www failed ($LASTEXITCODE)" }
+        }
     }
 
     # nginx needs a document root; ship a tiny landing page.
-    $www = Join-Path $out "data\www"
+    $www = Join-Path $out "www"
     New-Item -ItemType Directory -Force -Path $www | Out-Null
     if (-not (Test-Path (Join-Path $www "index.html"))) {
         '<!doctype html><meta charset="utf-8"><title>EnvDev</title><h1>EnvDev is running</h1>' |

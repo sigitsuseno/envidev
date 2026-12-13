@@ -35,3 +35,35 @@ func TestConfigLoadSaveRoundTrip(t *testing.T) {
 	}
 	_ = os.Remove(path)
 }
+
+func TestGeneralDefaults(t *testing.T) {
+	cfg := config.DefaultConfig()
+	if !cfg.General.AutoVHosts {
+		t.Fatal("auto virtual hosts should default to true")
+	}
+	if cfg.General.HostnameSuffix != ".test" {
+		t.Fatalf("suffix = %q", cfg.General.HostnameSuffix)
+	}
+	if cfg.General.DocumentRoot != "www" {
+		t.Fatalf("document root = %q", cfg.General.DocumentRoot)
+	}
+}
+
+func TestGeneralNormalizeSuffix(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	raw := "general:\n  hostname_suffix: localhost\n  auto_vhosts: false\n"
+	if err := os.WriteFile(path, []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.General.HostnameSuffix != ".localhost" {
+		t.Fatalf("suffix = %q, want .localhost", cfg.General.HostnameSuffix)
+	}
+	if cfg.General.AutoVHosts {
+		t.Fatal("auto_vhosts false should be preserved")
+	}
+}

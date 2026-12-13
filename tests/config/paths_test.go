@@ -63,3 +63,31 @@ func TestNewPathsCreatesSubdirs(t *testing.T) {
 		t.Fatalf("config file = %s", p.ConfigFile)
 	}
 }
+
+func TestApplyDataDir(t *testing.T) {
+	root := t.TempDir()
+	p, err := config.NewPaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := filepath.Join(t.TempDir(), "state")
+	if err := p.ApplyDataDir(custom); err != nil {
+		t.Fatal(err)
+	}
+	if p.Data != custom {
+		t.Fatalf("data = %s, want %s", p.Data, custom)
+	}
+	if p.Logs != filepath.Join(root, "logs") {
+		t.Fatalf("logs should stay beside the exe, got %s", p.Logs)
+	}
+	if _, err := os.Stat(p.Data); err != nil {
+		t.Fatalf("data dir: %v", err)
+	}
+	// Relative paths are resolved against the portable root.
+	if err := p.ApplyDataDir("state2"); err != nil {
+		t.Fatal(err)
+	}
+	if p.Data != filepath.Join(root, "state2") {
+		t.Fatalf("relative data = %s", p.Data)
+	}
+}

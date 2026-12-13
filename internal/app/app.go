@@ -1,9 +1,13 @@
 package app
 
 import (
+	"fmt"
 	"log"
+	"os"
 	"path/filepath"
+	"time"
 
+	"envidev/internal/autostart"
 	"envidev/internal/config"
 	"envidev/internal/services"
 	"envidev/internal/services/nginx"
@@ -15,7 +19,6 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
 )
@@ -31,6 +34,32 @@ func Run() {
 	if err != nil {
 		log.Println("config error:", err)
 		cfg = config.DefaultConfig()
+	}
+
+	// Preferences → General → Data Dir, applied before opening the DB.
+	if err := paths.ApplyDataDir(cfg.General.DataDir); err != nil {
+		log.Println("data dir:", err)
+	}
+
+	// Preferences → General → Document Root (defaults to <root>\projects).
+	docRoot := cfg.General.DocumentRoot
+	if docRoot == "" {
+		docRoot = paths.Projects
+	} else {
+		docRoot = paths.ResolvePath(docRoot)
+	}
+	if err := os.MkdirAll(docRoot, 0755); err != nil {
+		log.Println("document root:", err)
+	}
+	ensureLandingPage(docRoot)
+
+	// Keep the HKCU autostart entry in sync with the portable folder location.
+	if cfg.General.RunAtLogin {
+		if exe, err := os.Executable(); err == nil {
+			if err := autostart.Set(true, exe); err != nil {
+				log.Println("autostart:", err)
+			}
+		}
 	}
 
 	db, err := state.Open(filepath.Join(paths.Data, "envidev.db"))
@@ -69,14 +98,14 @@ func Run() {
 		Binary:   ngBin,
 		ConfPath: filepath.Join(paths.Data, "nginx.conf"),
 		Port:     ngPort,
-		Root:     filepath.Join(paths.Data, "www"),
+		Root:     docRoot,
 	})
 	_ = svcMgr.Register(ng)
 
-	// Restore project vhosts so <name>.test keeps working after a restart or
-	// after the portable folder was moved to another PC (paths are stored
+	// Restore project vhosts so <name><suffix> keeps working after a restart
+	// or after the portable folder was moved to another PC (paths are stored
 	// relative to the app root).
-	if db != nil {
+	if db != nil && cfg.General.AutoVHosts {
 		if projs, err := db.ListProjects(); err != nil {
 			log.Println("list projects:", err)
 		} else {
@@ -88,7 +117,7 @@ func Run() {
 				if !filepath.IsAbs(root) {
 					root = filepath.Join(paths.Root, root)
 				}
-				_ = ng.AddVHost(nginx.VHost{ServerName: p.Name + ".test", Root: root, Port: ngPort})
+				_ = ng.AddVHost(nginx.VHost{ServerName: p.Name + cfg.General.HostnameSuffix, Root: root, Port: ngPort})
 			}
 		}
 	}
@@ -125,8 +154,14 @@ func Run() {
 	}
 
 	fyneApp := app.NewWithID("envidev")
-	window := fyneApp.NewWindow("EnvDev — local dev bundle")
-	window.Resize(fyne.NewSize(1100, 750))
+	fyneApp.Settings().SetTheme(ui.LaragonTheme())
+
+	mode := "portable"
+	if !paths.Portable {
+		mode = "standard"
+	}
+	window := fyneApp.NewWindow(fmt.Sprintf("EnvDev %s  %s  [%s]", ui.Version, ui.LocalIP(), mode))
+	window.Resize(fyne.NewSize(1060, 720))
 	window.CenterOnScreen()
 
 	ctx := &ui.Context{
@@ -145,15 +180,8 @@ func Run() {
 			window)
 	}
 
-	tabs := container.NewAppTabs(
-		container.NewTabItem("Dashboard", ui.Dashboard(ctx)),
-		container.NewTabItem("Services", ui.ServicesView(ctx)),
-		container.NewTabItem("Projects", ui.ProjectsView(ctx)),
-		container.NewTabItem("Tunnels", ui.TunnelsView(ctx)),
-		container.NewTabItem("Settings", ui.SettingsView(ctx)),
-	)
-	tabs.SetTabLocation(container.TabLocationTop)
-	window.SetContent(container.NewPadded(tabs))
+	shell := ui.NewShell(ctx)
+	window.SetContent(shell.Root())
 
 	cleanup := func() {
 		// Best-effort: stop tunnels first, then services, then close DB.
@@ -166,40 +194,76 @@ func Run() {
 		}
 	}
 
-	window.SetCloseIntercept(func() {
-		dialog.ShowConfirm("Quit EnvDev?",
-			"Stop all services/tunnels and quit?",
-			func(ok bool) {
-				if !ok {
-					return
-				}
-				go func() {
-					cleanup()
-					fyneApp.Quit()
-				}()
-			}, window)
-	})
-
 	if desk, ok := fyneApp.(desktop.App); ok {
 		desk.SetSystemTrayMenu(fyne.NewMenu("EnvDev",
 			fyne.NewMenuItem("Show", func() { window.Show() }),
 			fyne.NewMenuItem("Hide", func() { window.Hide() }),
+			fyne.NewMenuItemSeparator(),
+			fyne.NewMenuItem("Preferences…", func() { ui.ShowPreferences(ctx) }),
 			fyne.NewMenuItemSeparator(),
 			fyne.NewMenuItem("Quit", func() {
 				cleanup()
 				fyneApp.Quit()
 			}),
 		))
+		// Close to tray so services keep running; explicit Quit stops them.
 		window.SetCloseIntercept(func() { window.Hide() })
-		// Note: Hide-on-close keeps services running in tray.
-		// Explicit Quit from tray/menu runs cleanup above.
+	} else {
+		window.SetCloseIntercept(func() {
+			dialog.ShowConfirm("Quit EnvDev?",
+				"Stop all services/tunnels and quit?",
+				func(ok bool) {
+					if !ok {
+						return
+					}
+					go func() {
+						cleanup()
+						fyneApp.Quit()
+					}()
+				}, window)
+		})
 	}
 
-	window.ShowAndRun()
+	if cfg.General.StartAll {
+		go func() {
+			time.Sleep(700 * time.Millisecond)
+			if err := svcMgr.StartAll(); err != nil {
+				log.Println("start all:", err)
+			}
+		}()
+	}
+
+	// "Run minimized" starts in the tray: show briefly so the driver and tray
+	// icon initialise, then hide the window.
+	window.Show()
+	if cfg.General.RunMinimized {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			fyne.Do(func() { window.Hide() })
+		}()
+	}
+	fyneApp.Run()
 
 	// ShowAndRun returns only on Quit. Ensure everything is stopped
 	// and the DB is closed (idempotent; tray Quit already calls cleanup).
 	cleanup()
+}
+
+// ensureLandingPage writes a small index.html the first time a completely
+// empty document root is used, so the Web button has something to show.
+func ensureLandingPage(docRoot string) {
+	entries, err := os.ReadDir(docRoot)
+	if err != nil || len(entries) > 0 {
+		return
+	}
+	const page = `<!doctype html>
+<html><head><meta charset="utf-8"><title>EnvDev</title></head>
+<body style="font-family:Segoe UI,sans-serif;margin:40px">
+<h1>EnvDev is running</h1>
+<p>Your document root is ready. Create a project from the EnvDev menu.</p>
+</body></html>
+`
+	_ = os.WriteFile(filepath.Join(docRoot, "index.html"), []byte(page), 0644)
 }
 
 func servicePort(cfg *config.Config, name string, def int) int {

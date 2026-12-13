@@ -217,16 +217,16 @@ func TunnelsView(ctx *Context) fyne.CanvasObject {
 	refreshBtn := widget.NewButton("Refresh", func() { refresh() })
 
 	authCard := widget.NewCard("Cloudflare auth",
-		"cert.pem disimpan di folder aplikasi (bukan ~/.cloudflared). Login/import tidak mengubah setup cloudflared lain di PC.",
+		"cert.pem app-only — tidak mengubah ~/.cloudflared milik setup lain.",
 		container.NewVBox(
-			container.NewHBox(certLbl, loginBtn, importBtn),
+			certLbl,
+			container.NewHBox(loginBtn, importBtn),
 			certPathLbl,
 		))
 
 	top := container.NewVBox(
 		header,
-		form,
-		authCard,
+		container.NewGridWithColumns(2, form, authCard),
 		container.NewHBox(widget.NewLabelWithStyle("Tunnels", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), refreshBtn),
 	)
 	return container.NewBorder(top, nil, nil, nil, container.NewScroll(listBox))

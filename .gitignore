@@ -4,6 +4,7 @@ data/
 logs/
 pids/
 projects/
+www/
 tunnels/
 cloudflared/
 config.yaml

@@ -10,6 +10,7 @@ Plan: `.hermes/plans/2026-10-27_202610-envdev-laragon-clone.md`
 - [!] blocked
 
 ## Current focus
+- 2026-10-28: **UI Laragon-style** — shell baru (header logo + Menu, footer Start/Stop All, Web, Database, Terminal, Root, status bar), home service cards, Preferences window bertab (General/Services & Ports/Binaries/Runtimes/Paths), theme flat light + Segoe UI, run-at-login (HKCU), run minimized, Start All otomatis, Document Root `<root>\www`, Data Dir, auto vhost + suffix hostname. `go build`, `go vet`, `go test ./internal/... ./tests/...` lolos; smoke run 6s tanpa panic.
 - Audit 2026-10-28 selesai: bug/race diperbaiki, validasi path traversal, UI anti-freeze (async), vhost nginx otomatis, settings/runtime detect, bootstrap+build fungsional. `go vet` + `go test -count=1` lolos; `go build -o EnvDev.exe` lolos (Fyne 55MB). Next: smoke test UI manual + portable ZIP.
 - 2026-10-28: Settings → Binaries jadi smart downloader (internal/dl): versi terbaru di-resolve dari API resmi tiap paket + progress bar + "Download all missing". PostgreSQL tetap manual (paket EDB besar + login).
 - 2026-10-28: Semua paket masuk ke `%LOCALAPPDATA%\EnvDev\bin` (nginx 1.30.6, redis 5.0.14.1, node v24.22.1, php 8.5.12-1, go 1.27.3, cloudflared 2026.10.5, postgresql 18.4 via ZIP EDB tanpa login). Fix downloader: asset Redis (`Redis-x64-*.zip`) + URL fallback, regex PHP (`php-<ver>-<rev>-Win32-vs17-x64.zip`, absolut `downloads.php.net`), prioritas `ResolveBinary` (php.exe/redis-server.exe tidak lagi ketuker php-cgi/redis-cli). php.ini dibuat dari development + extension umum aktif.

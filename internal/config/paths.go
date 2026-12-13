@@ -89,3 +89,33 @@ func DefaultPaths() (*Paths, error) {
 	}
 	return NewPaths(filepath.Dir(exe))
 }
+
+// ApplyDataDir rebases the mutable state directory (DB, nginx/redis configs,
+// PostgreSQL cluster) to the directory chosen in Preferences → General → Data
+// Dir. Relative paths are resolved against the app root so portable folders
+// stay movable. Logs, pids, binaries, projects and tunnels stay next to the
+// executable.
+func (p *Paths) ApplyDataDir(dir string) error {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || p == nil {
+		return nil
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(p.Root, dir)
+	}
+	p.Data = filepath.Clean(dir)
+	return os.MkdirAll(p.Data, 0755)
+}
+
+// ResolvePath turns a stored (possibly relative) path into an absolute path
+// rooted at the app root.
+func (p *Paths) ResolvePath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" || p == nil {
+		return path
+	}
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(p.Root, path)
+}

@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"envidev/internal/projects"
 	"envidev/internal/services/nginx"
@@ -12,6 +11,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -47,10 +47,7 @@ func ProjectsView(ctx *Context) fyne.CanvasObject {
 			pp := p
 			// Paths are stored relative to the app root so the portable folder
 			// can be moved; older rows may still hold absolute paths.
-			abs := pp.Path
-			if abs != "" && !filepath.IsAbs(abs) {
-				abs = filepath.Join(ctx.Paths.Root, abs)
-			}
+			abs := ctx.ResolveProjectPath(pp.Path)
 			lbl := widget.NewLabel(fmt.Sprintf("%s (%s)", pp.Name, pp.Type))
 			lbl.Wrapping = fyne.TextWrapWord
 			pathLbl := widget.NewLabel(abs)
@@ -73,7 +70,7 @@ func ProjectsView(ctx *Context) fyne.CanvasObject {
 						}
 						if svc, ok := ctx.Services.Get("nginx"); ok {
 							if ng, ok := svc.(*nginx.Service); ok {
-								_ = ng.RemoveVHost(pp.Name + ".test")
+								_ = ng.RemoveVHost(ctx.HostnameFor(pp.Name))
 							}
 						}
 						fyne.Do(func() {
@@ -127,7 +124,7 @@ func ProjectsView(ctx *Context) fyne.CanvasObject {
 		ptype := projects.Type(typeSelect.Selected)
 		status.SetText("Creating " + name + "…")
 		go func() {
-			path, err := projects.Scaffold(ctx.Paths.Projects, name, ptype)
+			path, err := projects.Scaffold(ctx.DocumentRoot(), name, ptype)
 			if err != nil {
 				setLabel(status, "scaffold error: "+err.Error())
 				return
@@ -138,16 +135,12 @@ func ProjectsView(ctx *Context) fyne.CanvasObject {
 				setLabel(status, "db error: "+err.Error())
 				return
 			}
-			// Best-effort: register nginx vhost <name>.test.
-			if svc, ok := ctx.Services.Get("nginx"); ok {
-				if ng, ok := svc.(*nginx.Service); ok {
-					ngPort := 80
-					if ctx.Config != nil && ctx.Config.Services != nil {
-						if sc, ok := ctx.Config.Services["nginx"]; ok && sc.Port >= 1 {
-							ngPort = sc.Port
-						}
+			// Best-effort: register nginx vhost <name><suffix> when enabled.
+			if ctx.AutoVHosts() {
+				if svc, ok := ctx.Services.Get("nginx"); ok {
+					if ng, ok := svc.(*nginx.Service); ok {
+						_ = ng.AddVHost(nginx.VHost{ServerName: ctx.HostnameFor(name), Root: path, Port: ctx.NginxPort()})
 					}
-					_ = ng.AddVHost(nginx.VHost{ServerName: name + ".test", Root: path, Port: ngPort})
 				}
 			}
 			fyne.Do(func() {
@@ -168,9 +161,24 @@ func ProjectsView(ctx *Context) fyne.CanvasObject {
 
 	refreshBtn := widget.NewButton("Refresh", func() { refresh() })
 
+	docPath := widget.NewLabel(ctx.DocumentRoot())
+	docPath.TextStyle = fyne.TextStyle{Monospace: true}
+	docPath.Wrapping = fyne.TextWrapWord
+	docCard := widget.NewCard("Document Root", "New projects are created and served from here", container.NewVBox(
+		docPath,
+		container.NewHBox(
+			widget.NewButtonWithIcon("Open folder", theme.FolderOpenIcon(), func() {
+				_ = openFolder(ctx.DocumentRoot())
+			}),
+			widget.NewButtonWithIcon("Open in browser", theme.ComputerIcon(), func() {
+				_ = openURL(ctx.WebURL())
+			}),
+		),
+	))
+
 	top := container.NewVBox(
 		header,
-		form,
+		container.NewGridWithColumns(2, form, docCard),
 		container.NewHBox(widget.NewLabelWithStyle("Your projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), refreshBtn),
 	)
 	return container.NewBorder(top, nil, nil, nil, container.NewScroll(listBox))
